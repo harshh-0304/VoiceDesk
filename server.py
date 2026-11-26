@@ -194,6 +194,51 @@ def _detect_audio_suffix(audio_bytes: bytes) -> str:
     return ".webm"
 
 
+async def _stream_assistant_turn(
+    websocket: WebSocket,
+    user_text: str,
+    system_prompt: str,
+    memory: ConversationMemory,
+) -> None:
+    """Emit user transcription, stream LLM deltas and synthesized audio, and update memory."""
+    await websocket.send_json(
+        {"type": "transcription", "text": user_text, "role": "user"}
+    )
+    memory.add_user(user_text)
+
+    await websocket.send_json({"type": "status", "state": "speaking"})
+    full_response_text = ""
+
+    llm_stream = generate_response_stream(
+        user_text=user_text,
+        system_prompt=system_prompt,
+        memory=memory,
+    )
+
+    async def text_tapper(iterator):
+        nonlocal full_response_text
+        async for text_chunk in iterator:
+            full_response_text += text_chunk
+            await websocket.send_json(
+                {"type": "text_delta", "delta": text_chunk}
+            )
+            yield text_chunk
+
+    audio_stream = generate_audio_stream(text_tapper(llm_stream))
+
+    async for audio_chunk in audio_stream:
+        b64_audio = base64.b64encode(audio_chunk).decode("utf-8")
+        await websocket.send_json(
+            {"type": "audio_stream", "data": b64_audio}
+        )
+
+    memory.add_assistant(full_response_text)
+    await websocket.send_json(
+        {"type": "response_complete", "text": full_response_text}
+    )
+    await websocket.send_json({"type": "status", "state": "listening"})
+
+
 @app.websocket("/ws/audio")
 async def audio_websocket(websocket: WebSocket):
     """
@@ -285,44 +330,8 @@ async def audio_websocket(websocket: WebSocket):
                         await websocket.send_json({"type": "status", "state": "listening"})
                         continue
 
-                    await websocket.send_json(
-                        {"type": "transcription", "text": user_text, "role": "user"}
-                    )
-                    memory.add_user(user_text)
-
                     # 2. Interleaved LLM generation and Edge TTS streaming
-                    await websocket.send_json({"type": "status", "state": "speaking"})
-                    full_response_text = ""
-
-                    llm_stream = generate_response_stream(
-                        user_text=user_text,
-                        system_prompt=system_prompt,
-                        memory=memory,
-                    )
-
-                    async def text_tapper(iterator):
-                        nonlocal full_response_text
-                        async for text_chunk in iterator:
-                            full_response_text += text_chunk
-                            await websocket.send_json(
-                                {"type": "text_delta", "delta": text_chunk}
-                            )
-                            yield text_chunk
-
-                    audio_stream = generate_audio_stream(text_tapper(llm_stream))
-
-                    async for audio_chunk in audio_stream:
-                        b64_audio = base64.b64encode(audio_chunk).decode("utf-8")
-                        await websocket.send_json(
-                            {"type": "audio_stream", "data": b64_audio}
-                        )
-
-                    # Persist final assistant response into memory
-                    memory.add_assistant(full_response_text)
-                    await websocket.send_json(
-                        {"type": "response_complete", "text": full_response_text}
-                    )
-                    await websocket.send_json({"type": "status", "state": "listening"})
+                    await _stream_assistant_turn(websocket, user_text, system_prompt, memory)
 
                 except Exception as process_err:
                     logger.error(f"Error processing audio session: {process_err}")
@@ -350,43 +359,8 @@ async def audio_websocket(websocket: WebSocket):
                     )
                     continue
 
-                await websocket.send_json(
-                    {"type": "transcription", "text": user_text, "role": "user"}
-                )
-                memory.add_user(user_text)
-
-                await websocket.send_json({"type": "status", "state": "speaking"})
-                full_response_text = ""
-
                 try:
-                    llm_stream = generate_response_stream(
-                        user_text=user_text,
-                        system_prompt=system_prompt,
-                        memory=memory,
-                    )
-
-                    async def text_tapper(iterator):
-                        nonlocal full_response_text
-                        async for text_chunk in iterator:
-                            full_response_text += text_chunk
-                            await websocket.send_json(
-                                {"type": "text_delta", "delta": text_chunk}
-                            )
-                            yield text_chunk
-
-                    audio_stream = generate_audio_stream(text_tapper(llm_stream))
-
-                    async for audio_chunk in audio_stream:
-                        b64_audio = base64.b64encode(audio_chunk).decode("utf-8")
-                        await websocket.send_json(
-                            {"type": "audio_stream", "data": b64_audio}
-                        )
-
-                    memory.add_assistant(full_response_text)
-                    await websocket.send_json(
-                        {"type": "response_complete", "text": full_response_text}
-                    )
-                    await websocket.send_json({"type": "status", "state": "listening"})
+                    await _stream_assistant_turn(websocket, user_text, system_prompt, memory)
                 except Exception as t_err:
                     logger.error(f"Error executing text query: {t_err}")
                     await websocket.send_json(
