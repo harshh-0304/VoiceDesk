@@ -52,6 +52,7 @@ export default function VoiceAgent() {
     const [selectedDeviceId, setSelectedDeviceId] = useState<string>("");
     const [micVolume, setMicVolume] = useState<number>(0);
     const [copied, setCopied] = useState(false);
+    const [latencyMs, setLatencyMs] = useState<number | null>(null);
 
     // Core Refs
     const wsRef = useRef<WebSocket | null>(null);
@@ -67,6 +68,7 @@ export default function VoiceAgent() {
     const processingRef = useRef(false);
     const animFrameRef = useRef<number | null>(null);
     const reconnectTimeoutRef = useRef<NodeJS.Timeout | null>(null);
+    const heartbeatIntervalRef = useRef<NodeJS.Timeout | null>(null);
     const stateRef = useRef<AgentState>(state);
 
     // Stable Callback Function Refs for React 19 Lifecycle
@@ -488,10 +490,24 @@ export default function VoiceAgent() {
         ws.onopen = () => {
             setIsConnected(true);
             addLog("Connected to VoiceDesk Neural Core.");
+            if (ws.readyState === WebSocket.OPEN) {
+                ws.send(JSON.stringify({ type: "ping", timestamp: performance.now() }));
+            }
+            if (heartbeatIntervalRef.current) clearInterval(heartbeatIntervalRef.current);
+            heartbeatIntervalRef.current = setInterval(() => {
+                if (ws.readyState === WebSocket.OPEN) {
+                    ws.send(JSON.stringify({ type: "ping", timestamp: performance.now() }));
+                }
+            }, 25000);
         };
 
         ws.onclose = () => {
             setIsConnected(false);
+            setLatencyMs(null);
+            if (heartbeatIntervalRef.current) {
+                clearInterval(heartbeatIntervalRef.current);
+                heartbeatIntervalRef.current = null;
+            }
             addLog("Connection severed. Retrying in 3 seconds...");
             reconnectTimeoutRef.current = setTimeout(() => {
                 connectWebSocketRef.current();
@@ -507,7 +523,11 @@ export default function VoiceAgent() {
             try {
                 const msg = JSON.parse(event.data);
 
-                if (msg.type === "transcription") {
+                if (msg.type === "pong") {
+                    if (typeof msg.client_timestamp === "number") {
+                        setLatencyMs(Math.max(1, Math.round(performance.now() - msg.client_timestamp)));
+                    }
+                } else if (msg.type === "transcription") {
                     setTranscription(msg.text);
                     addLog(`User: "${msg.text}"`);
                     setState("thinking");
@@ -541,6 +561,7 @@ export default function VoiceAgent() {
         connectWebSocket();
         return () => {
             if (reconnectTimeoutRef.current) clearTimeout(reconnectTimeoutRef.current);
+            if (heartbeatIntervalRef.current) clearInterval(heartbeatIntervalRef.current);
             if (animFrameRef.current) cancelAnimationFrame(animFrameRef.current);
             if (wsRef.current) wsRef.current.close();
         };
@@ -589,6 +610,11 @@ export default function VoiceAgent() {
                     </span>
                 </div>
                 <div className="flex items-center space-x-2 text-xs font-mono text-purple-300">
+                    {latencyMs !== null && isConnected && (
+                        <span className="text-[10px] text-emerald-400/80 border border-emerald-500/20 rounded-full px-2 py-0.5">
+                            {latencyMs}ms
+                        </span>
+                    )}
                     <Activity size={14} className={state === "listening" ? "animate-pulse text-purple-400" : ""} />
                     <span>{state.toUpperCase()}</span>
                 </div>
