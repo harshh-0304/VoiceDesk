@@ -3,7 +3,7 @@ Unit tests for FastAPI endpoints in VoiceDesk.
 """
 
 from fastapi.testclient import TestClient
-from server import app, load_system_prompt
+from server import _detect_audio_suffix, app, load_system_prompt
 
 client = TestClient(app)
 
@@ -169,4 +169,14 @@ def test_websocket_text_query_success(monkeypatch):
         assert "audio_stream" in received_types
         assert "response_complete" in received_types
         assert full_text == "Hello world!"
+
+
+def test_detect_audio_suffix():
+    assert _detect_audio_suffix(b"\x1a\x45\xdf\xa3payload") == ".webm"
+    assert _detect_audio_suffix(b"RIFF\x00\x00\x00\x00WAVE") == ".wav"
+    assert _detect_audio_suffix(b"OggS\x00\x02") == ".ogg"
+    assert _detect_audio_suffix(b"ID3\x03\x00") == ".mp3"
+    assert _detect_audio_suffix(b"\xff\xfb\x90\x00") == ".mp3"
+    assert _detect_audio_suffix(b"unknown_header") == ".webm"
+
 

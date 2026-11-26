@@ -181,6 +181,19 @@ async def audio_devices():
     }
 
 
+def _detect_audio_suffix(audio_bytes: bytes) -> str:
+    """Infer audio container extension from magic bytes, defaulting to .webm."""
+    if audio_bytes.startswith(b"\x1a\x45\xdf\xa3"):
+        return ".webm"
+    if audio_bytes.startswith(b"RIFF"):
+        return ".wav"
+    if audio_bytes.startswith(b"OggS"):
+        return ".ogg"
+    if audio_bytes.startswith(b"ID3") or audio_bytes.startswith(b"\xff\xfb"):
+        return ".mp3"
+    return ".webm"
+
+
 @app.websocket("/ws/audio")
 async def audio_websocket(websocket: WebSocket):
     """
@@ -238,16 +251,7 @@ async def audio_websocket(websocket: WebSocket):
                     continue
 
                 # Auto-detect container format to ensure Groq Whisper decodes correctly
-                if audio_bytes.startswith(b"\x1a\x45\xdf\xa3"):
-                    suffix = ".webm"
-                elif audio_bytes.startswith(b"RIFF"):
-                    suffix = ".wav"
-                elif audio_bytes.startswith(b"OggS"):
-                    suffix = ".ogg"
-                elif audio_bytes.startswith(b"ID3") or audio_bytes.startswith(b"\xff\xfb"):
-                    suffix = ".mp3"
-                else:
-                    suffix = ".webm"
+                suffix = _detect_audio_suffix(audio_bytes)
 
                 # Write audio payload to a temporary file for ASR
                 temp_file = tempfile.NamedTemporaryFile(suffix=suffix, delete=False)
