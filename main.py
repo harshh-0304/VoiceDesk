@@ -18,7 +18,7 @@ from dotenv import load_dotenv
 from asr import transcribe_audio
 from llm import generate_response_async
 from memory import ConversationMemory
-from tts import text_to_speech
+from tts import cleanup_audio_file, text_to_speech
 from utils.audio import is_microphone_available, record_microphone
 
 load_dotenv()
@@ -75,6 +75,27 @@ def play_audio_file(audio_path: str) -> None:
         print(f"[*] Audio saved to {audio_path} (no audio player found in PATH).")
 
 
+async def _process_and_speak_turn(
+    user_text: str,
+    system_prompt: str,
+    memory: ConversationMemory,
+) -> None:
+    """Add user turn to memory, generate reply, synthesize speech, and play audio."""
+    memory.add_user(user_text)
+    print("[VoiceDesk] Generating response...")
+    reply = await generate_response_async(
+        user_text=user_text,
+        system_prompt=system_prompt,
+        memory=memory,
+    )
+    print(f"[VoiceDesk]: {reply}\n")
+    memory.add_assistant(reply)
+
+    tts_output = text_to_speech(reply, output_path="temp_cli_reply.mp3")
+    if tts_output:
+        play_audio_file(tts_output)
+
+
 async def run_voice_turn(
     system_prompt: str,
     memory: ConversationMemory,
@@ -95,29 +116,11 @@ async def run_voice_turn(
             return True
 
         print(f"\n[You]: {user_text}")
-        memory.add_user(user_text)
-
-        print("[VoiceDesk] Generating response...")
-        reply = await generate_response_async(
-            user_text=user_text,
-            system_prompt=system_prompt,
-            memory=memory,
-        )
-        print(f"[VoiceDesk]: {reply}\n")
-        memory.add_assistant(reply)
-
-        tts_output = text_to_speech(reply, output_path="temp_cli_reply.mp3")
-        if tts_output:
-            play_audio_file(tts_output)
-
+        await _process_and_speak_turn(user_text, system_prompt, memory)
         return True
 
     finally:
-        if os.path.exists("temp_cli_input.wav"):
-            try:
-                os.remove("temp_cli_input.wav")
-            except OSError:
-                pass
+        cleanup_audio_file("temp_cli_input.wav")
 
 
 async def run_text_turn(
@@ -137,20 +140,7 @@ async def run_text_turn(
         print("[VoiceDesk] Conversation memory cleared.")
         return True
 
-    memory.add_user(user_text)
-
-    reply = await generate_response_async(
-        user_text=user_text,
-        system_prompt=system_prompt,
-        memory=memory,
-    )
-    print(f"\n[VoiceDesk] > {reply}\n")
-    memory.add_assistant(reply)
-
-    tts_output = text_to_speech(reply, output_path="temp_cli_reply.mp3")
-    if tts_output:
-        play_audio_file(tts_output)
-
+    await _process_and_speak_turn(user_text, system_prompt, memory)
     return True
 
 
@@ -193,11 +183,7 @@ async def main() -> None:
     except KeyboardInterrupt:
         print("\n\n[VoiceDesk] Session terminated by user. Goodbye!")
     finally:
-        if os.path.exists("temp_cli_reply.mp3"):
-            try:
-                os.remove("temp_cli_reply.mp3")
-            except OSError:
-                pass
+        cleanup_audio_file("temp_cli_reply.mp3")
 
 
 if __name__ == "__main__":
