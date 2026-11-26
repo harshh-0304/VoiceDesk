@@ -180,3 +180,54 @@ def test_detect_audio_suffix():
     assert _detect_audio_suffix(b"unknown_header") == ".webm"
 
 
+def test_websocket_commit_success(monkeypatch):
+    import base64
+
+    async def mock_transcribe(file_path):
+        return "What time is it?"
+
+    async def mock_generate_stream(*args, **kwargs):
+        yield "It is "
+        yield "time to build."
+
+    async def mock_audio_stream(text_iter):
+        async for _ in text_iter:
+            pass
+        yield b"fake_tts_bytes"
+
+    monkeypatch.setattr("server.transcribe_audio", mock_transcribe)
+    monkeypatch.setattr("server.generate_response_stream", mock_generate_stream)
+    monkeypatch.setattr("server.generate_audio_stream", mock_audio_stream)
+
+    wav_b64 = base64.b64encode(b"RIFF\x00\x00\x00\x00WAVEfmt ").decode("utf-8")
+
+    with client.websocket_connect("/ws/audio") as ws:
+        ws.send_json({"type": "commit", "audio_data": wav_b64})
+
+        m1 = ws.receive_json()
+        assert m1 == {"type": "status", "state": "transcribing"}
+
+        m2 = ws.receive_json()
+        assert m2["type"] == "transcription"
+        assert m2["text"] == "What time is it?"
+
+        m3 = ws.receive_json()
+        assert m3 == {"type": "status", "state": "speaking"}
+
+        received_types = []
+        full_text = ""
+        while True:
+            msg = ws.receive_json()
+            received_types.append(msg["type"])
+            if msg["type"] == "text_delta":
+                full_text += msg["delta"]
+            elif msg["type"] == "status" and msg["state"] == "listening":
+                break
+
+        assert "text_delta" in received_types
+        assert "audio_stream" in received_types
+        assert "response_complete" in received_types
+        assert full_text == "It is time to build."
+
+
+
