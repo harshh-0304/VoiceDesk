@@ -87,6 +87,7 @@ async def root():
             "info": "/api/info",
             "stats": "/api/stats",
             "models": "/api/models",
+            "voices": "/api/voices",
             "devices": "/api/devices",
             "websocket": "/ws/audio",
         },
@@ -167,6 +168,21 @@ async def list_models():
                 "multilingual": True,
                 "recommended": False,
             },
+        ],
+    }
+
+
+@app.get("/api/voices")
+async def list_voices():
+    """Return catalog of recommended Edge-TTS neural voices."""
+    active_voice = os.getenv("VOICEDESK_VOICE", DEFAULT_VOICE)
+    return {
+        "active_voice": active_voice,
+        "voices": [
+            {"id": "en-US-ChristopherNeural", "locale": "en-US", "gender": "Male", "style": "Authoritative"},
+            {"id": "en-US-EricNeural", "locale": "en-US", "gender": "Male", "style": "Friendly"},
+            {"id": "en-US-JennyNeural", "locale": "en-US", "gender": "Female", "style": "Natural"},
+            {"id": "en-GB-SoniaNeural", "locale": "en-GB", "gender": "Female", "style": "British"},
         ],
     }
 
