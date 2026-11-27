@@ -3,7 +3,9 @@ Unit tests for CLI helper utilities in VoiceDesk.
 """
 
 from unittest.mock import MagicMock
-from main import load_system_prompt, play_audio_file
+import pytest
+from main import load_system_prompt, play_audio_file, run_text_turn
+from memory import ConversationMemory
 
 
 def test_cli_load_system_prompt_fallback(tmp_path):
@@ -37,3 +39,32 @@ def test_cli_play_audio_player_dispatch(monkeypatch, tmp_path):
 
     play_audio_file(str(fake_audio))
     mock_run.assert_called_once()
+
+
+@pytest.mark.asyncio
+async def test_cli_text_turn_slash_commands(monkeypatch, tmp_path, capsys):
+    mem = ConversationMemory(max_messages=10)
+    mem.add_user("Hi")
+    mem.add_assistant("Hello!")
+
+    monkeypatch.setattr("builtins.input", lambda _: "/help")
+    assert await run_text_turn("prompt", mem) is True
+    assert "/stats" in capsys.readouterr().out
+
+    monkeypatch.setattr("builtins.input", lambda _: "/stats")
+    assert await run_text_turn("prompt", mem) is True
+    assert "2 messages" in capsys.readouterr().out
+
+    export_file = tmp_path / "chat.md"
+    monkeypatch.setattr("builtins.input", lambda _: f"/export {export_file}")
+    assert await run_text_turn("prompt", mem) is True
+    assert export_file.exists()
+    assert "Hello!" in export_file.read_text(encoding="utf-8")
+
+    monkeypatch.setattr("builtins.input", lambda _: "/clear")
+    assert await run_text_turn("prompt", mem) is True
+    assert len(mem) == 0
+
+    monkeypatch.setattr("builtins.input", lambda _: "quit")
+    assert await run_text_turn("prompt", mem) is False
+
