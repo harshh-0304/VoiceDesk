@@ -21,6 +21,8 @@ logger = logging.getLogger("VoiceDesk.LLM")
 
 DEFAULT_LLM_MODEL = os.getenv("VOICEDESK_MODEL", "llama-3.3-70b-versatile")
 DEFAULT_LLM_TIMEOUT = float(os.getenv("VOICEDESK_LLM_TIMEOUT", "30.0"))
+DEFAULT_TEMPERATURE = float(os.getenv("VOICEDESK_TEMPERATURE", "0.7"))
+DEFAULT_MAX_TOKENS = int(os.getenv("VOICEDESK_MAX_TOKENS", "512"))
 
 
 def _build_messages(
@@ -46,8 +48,8 @@ async def generate_response_stream(
     system_prompt: str,
     memory: Optional[ConversationMemory] = None,
     model: str = DEFAULT_LLM_MODEL,
-    temperature: float = 0.7,
-    max_tokens: int = 512,
+    temperature: float = DEFAULT_TEMPERATURE,
+    max_tokens: int = DEFAULT_MAX_TOKENS,
     timeout: float = DEFAULT_LLM_TIMEOUT,
 ) -> AsyncGenerator[str, None]:
     """
@@ -106,8 +108,8 @@ async def generate_response_async(
     system_prompt: str,
     memory: Optional[ConversationMemory] = None,
     model: str = DEFAULT_LLM_MODEL,
-    temperature: float = 0.7,
-    max_tokens: int = 512,
+    temperature: float = DEFAULT_TEMPERATURE,
+    max_tokens: int = DEFAULT_MAX_TOKENS,
     timeout: float = DEFAULT_LLM_TIMEOUT,
 ) -> str:
     """
@@ -163,8 +165,8 @@ def generate_response(
     system_prompt: str,
     memory: Optional[ConversationMemory] = None,
     model: str = DEFAULT_LLM_MODEL,
-    temperature: float = 0.7,
-    max_tokens: int = 512,
+    temperature: float = DEFAULT_TEMPERATURE,
+    max_tokens: int = DEFAULT_MAX_TOKENS,
     timeout: float = DEFAULT_LLM_TIMEOUT,
 ) -> str:
     """
