@@ -7,9 +7,17 @@ import pytest
 from tts_stream import (
     _stream_text_chunk,
     generate_audio_stream,
+    get_tts_config,
     split_thought_boundaries,
     tts_to_file,
 )
+
+
+def test_get_tts_config():
+    cfg = get_tts_config()
+    assert "voice" in cfg
+    assert isinstance(cfg["min_flush_chars"], int)
+    assert cfg["min_flush_chars"] > 0
 
 
 def test_split_thought_boundaries():
@@ -84,3 +92,22 @@ async def test_tts_to_file_failure(monkeypatch, tmp_path):
 
     result = await tts_to_file("Hello streaming", output_path)
     assert result is False
+
+
+@pytest.mark.asyncio
+async def test_stream_text_chunk_synthesizes_audio(monkeypatch):
+    async def fake_stream():
+        yield {"type": "WordBoundary", "offset": 0}
+        yield {"type": "audio", "data": b"part1"}
+        yield {"type": "audio", "data": b"part2"}
+
+    fake_comm = MagicMock()
+    fake_comm.stream = fake_stream
+    monkeypatch.setattr("edge_tts.Communicate", MagicMock(return_value=fake_comm))
+
+    chunks = []
+    async for chunk in _stream_text_chunk("Hello VoiceDesk!", "en-US-ChristopherNeural"):
+        chunks.append(chunk)
+
+    assert chunks == [b"part1part2"]
+
