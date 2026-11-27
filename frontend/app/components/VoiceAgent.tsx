@@ -610,6 +610,15 @@ export default function VoiceAgent() {
                     </span>
                 </div>
                 <div className="flex items-center space-x-2 text-xs font-mono text-purple-300">
+                    {!isConnected && (
+                        <button
+                            type="button"
+                            onClick={connectWebSocket}
+                            className="text-[10px] text-rose-300 hover:text-white border border-rose-500/30 hover:border-rose-400 rounded-full px-2 py-0.5 transition-colors cursor-pointer"
+                        >
+                            RECONNECT
+                        </button>
+                    )}
                     {latencyMs !== null && isConnected && (
                         <span className="text-[10px] text-emerald-400/80 border border-emerald-500/20 rounded-full px-2 py-0.5">
                             {latencyMs}ms
