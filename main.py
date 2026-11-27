@@ -140,6 +140,27 @@ async def run_text_turn(
         print("[VoiceDesk] Conversation memory cleared.")
         return True
 
+    if user_text.lower() == "/help":
+        print("[VoiceDesk] Commands: /help, /stats, /export [file.md], /clear, q/quit/exit")
+        return True
+
+    if user_text.lower() == "/stats":
+        summary = memory.get_summary()
+        print(
+            f"[VoiceDesk] Session stats: {summary['total_messages']} messages "
+            f"({summary['user_messages']} user, {summary['assistant_messages']} assistant), "
+            f"~{summary['estimated_tokens']} tokens."
+        )
+        return True
+
+    if user_text.lower().startswith("/export"):
+        parts = user_text.split(maxsplit=1)
+        out_path = parts[1].strip() if len(parts) > 1 else "voicedesk_transcript.md"
+        with open(out_path, "w", encoding="utf-8") as f:
+            f.write(memory.export_markdown())
+        print(f"[VoiceDesk] Transcript exported to {out_path}")
+        return True
+
     await _process_and_speak_turn(user_text, system_prompt, memory)
     return True
 
