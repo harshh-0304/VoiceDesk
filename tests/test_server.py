@@ -230,4 +230,26 @@ def test_websocket_commit_success(monkeypatch):
         assert full_text == "It is time to build."
 
 
+def test_websocket_get_stats_and_export_memory():
+    with client.websocket_connect("/ws/audio") as ws:
+        ws.send_json({"type": "get_stats"})
+        stats_reply = ws.receive_json()
+        assert stats_reply["type"] == "session_stats"
+        assert stats_reply["stats"]["total_messages"] == 0
+
+        ws.send_json({"type": "export_memory", "title": "Session Export"})
+        export_reply = ws.receive_json()
+        assert export_reply["type"] == "memory_export"
+        assert "# Session Export" in export_reply["markdown"]
+
+
+def test_websocket_unknown_message_type():
+    with client.websocket_connect("/ws/audio") as ws:
+        ws.send_json({"type": "unsupported_action"})
+        reply = ws.receive_json()
+        assert reply["type"] == "error"
+        assert "Unsupported message type" in reply["message"]
+
+
+
 
