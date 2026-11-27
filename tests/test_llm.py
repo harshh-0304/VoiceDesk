@@ -3,6 +3,7 @@ Unit tests for LLM message assembly and response generation in VoiceDesk.
 """
 
 from unittest.mock import AsyncMock, MagicMock
+import asyncio
 import pytest
 
 from llm import (
@@ -153,3 +154,40 @@ def test_generate_response_sync_wrapper(monkeypatch):
         system_prompt="Test persona",
     )
     assert reply == "Sync wrapper response"
+
+
+@pytest.mark.asyncio
+async def test_generate_response_stream_timeout(monkeypatch):
+    mock_client = MagicMock()
+    mock_client.chat.completions.create = AsyncMock(side_effect=asyncio.TimeoutError())
+    monkeypatch.setattr("llm.get_async_groq_client", lambda: mock_client)
+
+    chunks = []
+    async for chunk in generate_response_stream(
+        user_text="Hi",
+        system_prompt="Test persona",
+        timeout=0.1,
+    ):
+        chunks.append(chunk)
+
+    assert "timed out" in "".join(chunks).lower()
+
+
+@pytest.mark.asyncio
+async def test_generate_response_async_fallback_to_stream(monkeypatch):
+    mock_client = MagicMock()
+    mock_client.chat.completions.create = AsyncMock(side_effect=RuntimeError("Direct mode error"))
+    monkeypatch.setattr("llm.get_async_groq_client", lambda: mock_client)
+
+    async def fake_stream(*args, **kwargs):
+        yield "Fallback "
+        yield "reply."
+
+    monkeypatch.setattr("llm.generate_response_stream", fake_stream)
+
+    reply = await generate_response_async(
+        user_text="Hello",
+        system_prompt="Test persona",
+    )
+    assert reply == "Fallback reply."
+
