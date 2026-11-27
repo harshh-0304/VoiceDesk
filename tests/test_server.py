@@ -67,6 +67,15 @@ def test_api_devices_endpoint(monkeypatch):
     assert data["devices"][0]["name"] == "Mock Mic"
 
 
+def test_api_voices_endpoint():
+    response = client.get("/api/voices")
+    assert response.status_code == 200
+    data = response.json()
+    assert "active_voice" in data
+    assert len(data["voices"]) >= 4
+    assert any(v["id"] == "en-US-ChristopherNeural" for v in data["voices"])
+
+
 def test_load_system_prompt():
     prompt = load_system_prompt()
     assert isinstance(prompt, str)
