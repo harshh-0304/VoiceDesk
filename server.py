@@ -351,6 +351,20 @@ async def audio_websocket(websocket: WebSocket):
                 memory.clear()
                 await websocket.send_json({"type": "memory_cleared"})
 
+            elif msg_type == "get_stats":
+                await websocket.send_json(
+                    {"type": "session_stats", "stats": memory.get_summary()}
+                )
+
+            elif msg_type == "export_memory":
+                title = (message.get("title") or "VoiceDesk Transcript").strip()
+                await websocket.send_json(
+                    {
+                        "type": "memory_export",
+                        "markdown": memory.export_markdown(title=title),
+                    }
+                )
+
             elif msg_type == "text_query":
                 user_text = (message.get("text") or "").strip()
                 if not user_text:
@@ -367,6 +381,11 @@ async def audio_websocket(websocket: WebSocket):
                         {"type": "error", "message": f"Processing failed: {t_err}"}
                     )
                     await websocket.send_json({"type": "status", "state": "listening"})
+
+            else:
+                await websocket.send_json(
+                    {"type": "error", "message": f"Unsupported message type: {msg_type}"}
+                )
 
     except WebSocketDisconnect:
         logger.info(f"Client disconnected ({client_ip})")
