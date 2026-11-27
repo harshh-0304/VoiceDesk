@@ -17,7 +17,15 @@ PUNCTUATION_SPLIT_REGEX = re.compile(r"([.!?]+(?:\s+|\n+))")
 
 # Minimum buffered characters before flushing a clause to synthesis. Keeps
 # short fragments and decimals (e.g. "3.14") from being split prematurely.
-MIN_FLUSH_CHARS = 15
+MIN_FLUSH_CHARS = int(os.getenv("VOICEDESK_TTS_MIN_CHARS", "15"))
+
+
+def get_tts_config() -> dict:
+    """Return active streaming TTS voice and buffering configuration."""
+    return {
+        "voice": os.getenv("VOICEDESK_VOICE", DEFAULT_VOICE),
+        "min_flush_chars": MIN_FLUSH_CHARS,
+    }
 
 
 def split_thought_boundaries(buffer: str) -> tuple[str, str]:
