@@ -45,6 +45,10 @@ def test_api_stats_endpoint():
     assert "active_model" in data
     assert "active_voice" in data
     assert "max_audio_bytes" in data
+    assert "tts_min_flush_chars" in data
+    assert "llm_timeout" in data
+    assert "temperature" in data
+    assert "max_tokens" in data
 
 
 def test_api_models_endpoint():

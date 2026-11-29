@@ -18,9 +18,15 @@ from fastapi import FastAPI, WebSocket, WebSocketDisconnect
 from fastapi.middleware.cors import CORSMiddleware
 
 from asr import transcribe_audio
-from llm import DEFAULT_LLM_MODEL, generate_response_stream
+from llm import (
+    DEFAULT_LLM_MODEL,
+    DEFAULT_LLM_TIMEOUT,
+    DEFAULT_MAX_TOKENS,
+    DEFAULT_TEMPERATURE,
+    generate_response_stream,
+)
 from memory import ConversationMemory
-from tts_stream import DEFAULT_VOICE, generate_audio_stream
+from tts_stream import DEFAULT_VOICE, generate_audio_stream, get_tts_config
 from utils.audio import get_audio_input_devices
 
 # Configure logging
@@ -121,12 +127,17 @@ async def server_info():
 @app.get("/api/stats")
 async def server_stats():
     """Return live system telemetry and runtime uptime metrics."""
+    tts_cfg = get_tts_config()
     return {
         "uptime_seconds": round(time.time() - SERVER_START_TIME, 2),
         "version": SERVICE_VERSION,
         "max_audio_bytes": MAX_AUDIO_BYTES,
         "active_model": os.getenv("VOICEDESK_MODEL", DEFAULT_LLM_MODEL),
-        "active_voice": os.getenv("VOICEDESK_VOICE", DEFAULT_VOICE),
+        "active_voice": tts_cfg["voice"],
+        "tts_min_flush_chars": tts_cfg["min_flush_chars"],
+        "llm_timeout": DEFAULT_LLM_TIMEOUT,
+        "temperature": DEFAULT_TEMPERATURE,
+        "max_tokens": DEFAULT_MAX_TOKENS,
         "groq_configured": bool(os.getenv("GROQ_API_KEY")),
     }
 
