@@ -1,10 +1,3 @@
-"""
-VoiceDesk - Automatic Speech Recognition (ASR)
-
-Leverages Groq Cloud Whisper (whisper-large-v3-turbo) for ultra-fast,
-high-accuracy audio transcription with async and sync interfaces.
-"""
-
 import asyncio
 import logging
 import os
@@ -19,21 +12,24 @@ logger = logging.getLogger("VoiceDesk.ASR")
 
 DEFAULT_ASR_MODEL = os.getenv("VOICEDESK_ASR_MODEL", "whisper-large-v3")
 
+PHANTOM_TRANSCRIPTS = frozenset(
+    {".", "..", "...", "!", "?", "thank you.", "thank you", "you", "bye.", "silence."}
+)
+
+
+def is_phantom_transcript(text: str) -> bool:
+    cleaned = text.strip()
+    if len(cleaned) <= 1:
+        return True
+    return cleaned.lower() in PHANTOM_TRANSCRIPTS
+
 
 async def transcribe_audio(
     file_path: str,
     model: str = DEFAULT_ASR_MODEL,
     temperature: float = 0.0,
 ) -> str:
-    """
-    Transcribe audio file using Groq Whisper.
-
-    :param file_path: Path to the WAV or MP3 audio file.
-    :param model: Whisper model identifier.
-    :param temperature: Sampling temperature for Whisper decoding.
-    :return: Transcribed text string, or empty string on failure.
-    """
-    if not os.path.exists(file_path):
+    if not isinstance(file_path, str) or not file_path.strip() or not os.path.exists(file_path):
         logger.error(f"Audio file does not exist: {file_path}")
         return ""
 
@@ -47,7 +43,7 @@ async def transcribe_audio(
         return ""
 
     try:
-        asr_language = os.getenv("VOICEDESK_LANGUAGE", "en")
+        asr_language = os.getenv("VOICEDESK_LANGUAGE", "en").strip() or "en"
         with open(file_path, "rb") as audio_file:
             transcription = await client.audio.transcriptions.create(
                 file=audio_file,
@@ -55,14 +51,13 @@ async def transcribe_audio(
                 response_format="json",
                 temperature=temperature,
                 prompt="VoiceDesk, an AI assistant. Conversational English.",
-                language=asr_language if asr_language != "auto" else None,
+                language=asr_language if asr_language.lower() != "auto" else None,
             )
 
-        text = getattr(transcription, "text", "").strip()
+        raw_text = getattr(transcription, "text", None)
+        text = raw_text.strip() if isinstance(raw_text, str) else ""
 
-        # Suppress common Whisper phantom hallucinations on silence / quiet audio
-        phantom_transcripts = {".", "..", "...", "!", "?", "Thank you.", "Thank you", "You", "Bye.", "Silence."}
-        if text in phantom_transcripts or len(text) <= 1:
+        if is_phantom_transcript(text):
             logger.info(f"Ignored phantom / silent transcription: '{text}'")
             return ""
 
@@ -79,7 +74,6 @@ def transcribe_audio_sync(
     model: str = DEFAULT_ASR_MODEL,
     temperature: float = 0.0,
 ) -> str:
-    """Synchronous convenience wrapper around transcribe_audio."""
     try:
         return asyncio.run(
             transcribe_audio(file_path=file_path, model=model, temperature=temperature)
