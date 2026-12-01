@@ -38,8 +38,50 @@ logger = logging.getLogger("VoiceDesk.Server")
 
 load_dotenv()
 
+def _parse_positive_int_env(name: str, default: int) -> int:
+    """Safely parse a positive integer environment variable with fallback."""
+    try:
+        val = int(os.getenv(name, str(default)))
+        return val if val > 0 else default
+    except (TypeError, ValueError):
+        return default
+
+
 # Reject oversized audio payloads early to bound per-connection memory use.
-MAX_AUDIO_BYTES = int(os.getenv("MAX_AUDIO_BYTES", str(25 * 1024 * 1024)))
+MAX_AUDIO_BYTES = _parse_positive_int_env("MAX_AUDIO_BYTES", 25 * 1024 * 1024)
+
+
+def _decode_audio_payload(audio_b64: object, max_bytes: int = MAX_AUDIO_BYTES) -> bytes:
+    """Validate and decode a base64 (or data-URI) audio payload within max_bytes."""
+    if not isinstance(audio_b64, str) or not audio_b64.strip():
+        raise ValueError("Missing audio_data in commit payload.")
+
+    payload = audio_b64.strip()
+    if payload.startswith("data:"):
+        header, sep, body = payload.partition(",")
+        if not sep or ";base64" not in header.lower():
+            raise ValueError("Invalid base64 audio payload.")
+        payload = body
+
+    compact = "".join(payload.split())
+    if not compact:
+        raise ValueError("Missing audio_data in commit payload.")
+
+    # Pre-decode cap prevents allocating large buffers on oversized base64 inputs
+    max_b64_chars = ((max_bytes + 2) // 3) * 4
+    if len(compact) > max_b64_chars:
+        raise ValueError("Audio payload exceeds size limit.")
+
+    try:
+        audio_bytes = base64.b64decode(compact, validate=True)
+    except Exception as exc:
+        raise ValueError("Invalid base64 audio payload.") from exc
+
+    if not audio_bytes:
+        raise ValueError("Missing audio_data in commit payload.")
+    if len(audio_bytes) > max_bytes:
+        raise ValueError("Audio payload exceeds size limit.")
+    return audio_bytes
 
 SERVICE_VERSION = "1.2.0"
 SERVER_START_TIME = time.time()
@@ -301,24 +343,12 @@ async def audio_websocket(websocket: WebSocket):
 
             elif msg_type == "commit":
                 audio_b64 = message.get("audio_data")
-                if not audio_b64:
-                    await websocket.send_json(
-                        {"type": "error", "message": "Missing audio_data in commit payload."}
-                    )
-                    continue
-
                 try:
-                    audio_bytes = base64.b64decode(audio_b64)
-                except Exception as b64_err:
-                    logger.error(f"Base64 decode failure: {b64_err}")
+                    audio_bytes = _decode_audio_payload(audio_b64)
+                except ValueError as payload_err:
+                    logger.warning(f"Rejected audio payload: {payload_err}")
                     await websocket.send_json(
-                        {"type": "error", "message": "Invalid base64 audio payload."}
-                    )
-                    continue
-
-                if len(audio_bytes) > MAX_AUDIO_BYTES:
-                    await websocket.send_json(
-                        {"type": "error", "message": "Audio payload exceeds size limit."}
+                        {"type": "error", "message": str(payload_err)}
                     )
                     continue
 
@@ -405,7 +435,7 @@ async def audio_websocket(websocket: WebSocket):
                 except Exception as t_err:
                     logger.error(f"Error executing text query: {t_err}")
                     await websocket.send_json(
-                        {"type": "error", "message": f"Processing failed: {t_err}"}
+                        {"type": "error", "message": "Internal error processing voice request."}
                     )
                     await websocket.send_json({"type": "status", "state": "listening"})
 

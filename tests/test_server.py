@@ -3,7 +3,8 @@ Unit tests for FastAPI endpoints in VoiceDesk.
 """
 
 from fastapi.testclient import TestClient
-from server import _detect_audio_suffix, app, load_system_prompt
+import pytest
+from server import _decode_audio_payload, _detect_audio_suffix, app, load_system_prompt
 
 client = TestClient(app)
 
@@ -262,6 +263,32 @@ def test_websocket_unknown_message_type():
         reply = ws.receive_json()
         assert reply["type"] == "error"
         assert "Unsupported message type" in reply["message"]
+
+
+def test_decode_audio_payload_strict_and_bounds():
+    assert _decode_audio_payload("data:audio/wav;base64,UklGRg==") == b"RIFF"
+
+    with pytest.raises(ValueError, match="Invalid base64"):
+        _decode_audio_payload("QUJD!!!!")
+
+    with pytest.raises(ValueError, match="exceeds size limit"):
+        _decode_audio_payload("QUJDREVG", max_bytes=4)
+
+
+def test_websocket_text_query_sanitizes_internal_error(monkeypatch):
+    async def broken_turn(*args, **kwargs):
+        raise RuntimeError("secret_internal_db_path=/etc/shadow")
+
+    monkeypatch.setattr("server._stream_assistant_turn", broken_turn)
+
+    with client.websocket_connect("/ws/audio") as ws:
+        ws.send_json({"type": "text_query", "text": "Hello"})
+        err = ws.receive_json()
+        assert err["type"] == "error"
+        assert "secret_internal_db_path" not in err["message"]
+        assert "Internal error" in err["message"]
+        done = ws.receive_json()
+        assert done == {"type": "status", "state": "listening"}
 
 
 
