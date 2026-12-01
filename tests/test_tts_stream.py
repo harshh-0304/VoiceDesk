@@ -34,6 +34,30 @@ def test_split_thought_boundaries():
     assert remaining == "Value is 3.14 without delimiter"
 
 
+def test_split_thought_boundaries_preserves_abbreviations():
+    ready, remaining = split_thought_boundaries("Please contact Dr. Smith today. Thanks")
+    assert ready == "Please contact Dr. Smith today."
+    assert remaining == "Thanks"
+
+    ready, remaining = split_thought_boundaries("For examples see e.g. the API guide")
+    assert ready == ""
+    assert remaining == "For examples see e.g. the API guide"
+
+
+def test_get_tts_config_handles_invalid_and_runtime_env(monkeypatch):
+    monkeypatch.setenv("VOICEDESK_TTS_MIN_CHARS", "not-a-number")
+    assert get_tts_config()["min_flush_chars"] == 15
+
+    monkeypatch.setenv("VOICEDESK_TTS_MIN_CHARS", "0")
+    assert get_tts_config()["min_flush_chars"] == 15
+
+    monkeypatch.setenv("VOICEDESK_TTS_MIN_CHARS", "24")
+    monkeypatch.setenv("VOICEDESK_VOICE", "en-GB-SoniaNeural")
+    cfg = get_tts_config()
+    assert cfg["min_flush_chars"] == 24
+    assert cfg["voice"] == "en-GB-SoniaNeural"
+
+
 @pytest.mark.asyncio
 async def test_stream_text_chunk_empty():
     chunks = []

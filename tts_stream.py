@@ -14,33 +14,63 @@ logger = logging.getLogger("VoiceDesk.TTSStream")
 
 DEFAULT_VOICE = os.getenv("VOICEDESK_VOICE", "en-US-ChristopherNeural")
 PUNCTUATION_SPLIT_REGEX = re.compile(r"([.!?]+(?:\s+|\n+))")
+DEFAULT_MIN_FLUSH_CHARS = 15
 
-# Minimum buffered characters before flushing a clause to synthesis. Keeps
-# short fragments and decimals (e.g. "3.14") from being split prematurely.
-MIN_FLUSH_CHARS = int(os.getenv("VOICEDESK_TTS_MIN_CHARS", "15"))
+_ABBREVIATIONS = frozenset(
+    {"dr.", "mr.", "mrs.", "ms.", "prof.", "sr.", "jr.", "vs.", "etc.", "e.g.", "i.e.", "st."}
+)
+_ABBR_TOKEN_REGEX = re.compile(r"([A-Za-z]+(?:\.[A-Za-z]+)*)$")
+
+
+def _parse_min_flush_chars() -> int:
+    """Safely parse VOICEDESK_TTS_MIN_CHARS at runtime, falling back on invalid values."""
+    raw = os.getenv("VOICEDESK_TTS_MIN_CHARS", str(DEFAULT_MIN_FLUSH_CHARS))
+    try:
+        value = int(raw)
+        return value if value > 0 else DEFAULT_MIN_FLUSH_CHARS
+    except (TypeError, ValueError):
+        return DEFAULT_MIN_FLUSH_CHARS
+
+
+# Backward-compatible module constant kept for callers reading tts_stream.MIN_FLUSH_CHARS
+MIN_FLUSH_CHARS = _parse_min_flush_chars()
 
 
 def get_tts_config() -> dict:
     """Return active streaming TTS voice and buffering configuration."""
     return {
         "voice": os.getenv("VOICEDESK_VOICE", DEFAULT_VOICE),
-        "min_flush_chars": MIN_FLUSH_CHARS,
+        "min_flush_chars": _parse_min_flush_chars(),
     }
+
+
+def _ends_with_abbreviation(prefix: str) -> bool:
+    match = _ABBR_TOKEN_REGEX.search(prefix)
+    return bool(match and f"{match.group(1).lower()}." in _ABBREVIATIONS)
 
 
 def split_thought_boundaries(buffer: str) -> tuple[str, str]:
     """
-    Split text buffer at sentence punctuation boundary.
+    Split text buffer at sentence punctuation boundary while preserving abbreviations.
     Returns (ready_text, remaining_buffer).
     """
-    if len(buffer) < MIN_FLUSH_CHARS or not any(p in buffer for p in [".", "!", "?", "\n"]):
+    min_chars = _parse_min_flush_chars()
+    if len(buffer) < min_chars or not any(p in buffer for p in [".", "!", "?", "\n"]):
         return "", buffer
 
-    parts = PUNCTUATION_SPLIT_REGEX.split(buffer)
-    if len(parts) > 2:
-        ready = "".join(parts[:-1]).strip()
-        remaining = parts[-1]
-        return ready, remaining
+    last_split_end = None
+    for match in PUNCTUATION_SPLIT_REGEX.finditer(buffer):
+        delimiter = match.group(1)
+        if delimiter.startswith(".") and _ends_with_abbreviation(buffer[: match.start()]):
+            continue
+        last_split_end = match.end()
+
+    if last_split_end is not None:
+        ready = buffer[:last_split_end].strip()
+        remaining = buffer[last_split_end:]
+        if ready:
+            return ready, remaining
+
     return "", buffer
 
 
@@ -82,7 +112,7 @@ async def generate_audio_stream(
     :param voice: Neural voice identifier (falls back to DEFAULT_VOICE).
     :return: Stream of binary MP3 audio frames.
     """
-    selected_voice = voice or DEFAULT_VOICE
+    selected_voice = voice or os.getenv("VOICEDESK_VOICE", DEFAULT_VOICE)
     buffer = ""
 
     try:
@@ -122,7 +152,7 @@ async def tts_to_file(
     """
     try:
         import edge_tts
-        selected_voice = voice or DEFAULT_VOICE
+        selected_voice = voice or os.getenv("VOICEDESK_VOICE", DEFAULT_VOICE)
         communicate = edge_tts.Communicate(text, selected_voice)
         await communicate.save(output_file)
         return True
