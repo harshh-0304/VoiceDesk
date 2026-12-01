@@ -1,10 +1,3 @@
-"""
-VoiceDesk - FastAPI Real-time WebSocket Server
-
-Handles duplex communication for speech recognition, LLM reasoning,
-and streaming audio synthesis over WebSockets.
-"""
-
 import asyncio
 import base64
 import json
@@ -29,7 +22,6 @@ from memory import ConversationMemory
 from tts_stream import DEFAULT_VOICE, generate_audio_stream, get_tts_config
 from utils.audio import get_audio_input_devices
 
-# Configure logging
 logging.basicConfig(
     level=os.getenv("LOG_LEVEL", "INFO").upper(),
     format="%(asctime)s [%(levelname)s] [%(name)s]: %(message)s",
@@ -39,7 +31,6 @@ logger = logging.getLogger("VoiceDesk.Server")
 load_dotenv()
 
 def _parse_positive_int_env(name: str, default: int) -> int:
-    """Safely parse a positive integer environment variable with fallback."""
     try:
         val = int(os.getenv(name, str(default)))
         return val if val > 0 else default
@@ -47,12 +38,10 @@ def _parse_positive_int_env(name: str, default: int) -> int:
         return default
 
 
-# Reject oversized audio payloads early to bound per-connection memory use.
 MAX_AUDIO_BYTES = _parse_positive_int_env("MAX_AUDIO_BYTES", 25 * 1024 * 1024)
 
 
 def _decode_audio_payload(audio_b64: object, max_bytes: int = MAX_AUDIO_BYTES) -> bytes:
-    """Validate and decode a base64 (or data-URI) audio payload within max_bytes."""
     if not isinstance(audio_b64, str) or not audio_b64.strip():
         raise ValueError("Missing audio_data in commit payload.")
 
@@ -67,7 +56,6 @@ def _decode_audio_payload(audio_b64: object, max_bytes: int = MAX_AUDIO_BYTES) -
     if not compact:
         raise ValueError("Missing audio_data in commit payload.")
 
-    # Pre-decode cap prevents allocating large buffers on oversized base64 inputs
     max_b64_chars = ((max_bytes + 2) // 3) * 4
     if len(compact) > max_b64_chars:
         raise ValueError("Audio payload exceeds size limit.")
@@ -92,7 +80,6 @@ app = FastAPI(
     version=SERVICE_VERSION,
 )
 
-# Parse CORS origins from environment or default to common development URLs
 cors_env = os.getenv("CORS_ORIGINS", "http://localhost:3000,http://127.0.0.1:3000,*")
 allowed_origins = [origin.strip() for origin in cors_env.split(",") if origin.strip()]
 
@@ -106,7 +93,6 @@ app.add_middleware(
 
 
 def load_system_prompt() -> str:
-    """Load default persona prompt from file or fallback to safe default."""
     prompt_path = os.path.join(os.path.dirname(__file__), "prompts", "system_prompt.txt")
     if os.path.exists(prompt_path):
         try:
@@ -125,7 +111,6 @@ def load_system_prompt() -> str:
 
 @app.get("/")
 async def root():
-    """Root health check status."""
     return {
         "status": "online",
         "service": "VoiceDesk",
@@ -144,7 +129,6 @@ async def root():
 
 @app.get("/health")
 async def health_check():
-    """Health check endpoint for liveness and readiness probes."""
     has_groq_key = bool(os.getenv("GROQ_API_KEY"))
     return {
         "status": "healthy" if has_groq_key else "degraded",
@@ -156,7 +140,6 @@ async def health_check():
 
 @app.get("/api/info")
 async def server_info():
-    """Return runtime metadata and active engine configuration."""
     return {
         "name": "VoiceDesk Real-Time Voice Engine",
         "model": os.getenv("VOICEDESK_MODEL", DEFAULT_LLM_MODEL),
@@ -168,7 +151,6 @@ async def server_info():
 
 @app.get("/api/stats")
 async def server_stats():
-    """Return live system telemetry and runtime uptime metrics."""
     tts_cfg = get_tts_config()
     return {
         "uptime_seconds": round(time.time() - SERVER_START_TIME, 2),
@@ -186,7 +168,6 @@ async def server_stats():
 
 @app.get("/api/models")
 async def list_models():
-    """Return catalog of supported LLM and ASR models with capabilities."""
     return {
         "llm_models": [
             {
@@ -227,7 +208,6 @@ async def list_models():
 
 @app.get("/api/voices")
 async def list_voices():
-    """Return catalog of recommended Edge-TTS neural voices."""
     active_voice = os.getenv("VOICEDESK_VOICE", DEFAULT_VOICE)
     return {
         "active_voice": active_voice,
@@ -242,7 +222,6 @@ async def list_voices():
 
 @app.get("/api/devices")
 async def audio_devices():
-    """Return host audio input hardware available to the server."""
     devices = get_audio_input_devices()
     return {
         "count": len(devices),
@@ -251,7 +230,6 @@ async def audio_devices():
 
 
 def _detect_audio_suffix(audio_bytes: bytes) -> str:
-    """Infer audio container extension from magic bytes, defaulting to .webm."""
     if audio_bytes.startswith(b"\x1a\x45\xdf\xa3"):
         return ".webm"
     if audio_bytes.startswith(b"RIFF"):
@@ -269,7 +247,6 @@ async def _stream_assistant_turn(
     system_prompt: str,
     memory: ConversationMemory,
 ) -> None:
-    """Emit user transcription, stream LLM deltas and synthesized audio, and update memory."""
     await websocket.send_json(
         {"type": "transcription", "text": user_text, "role": "user"}
     )
@@ -310,10 +287,6 @@ async def _stream_assistant_turn(
 
 @app.websocket("/ws/audio")
 async def audio_websocket(websocket: WebSocket):
-    """
-    WebSocket endpoint handling client audio payloads, transcription,
-    streaming LLM completion, and streaming synthesized audio chunks.
-    """
     await websocket.accept()
     client_ip = websocket.client.host if websocket.client else "unknown"
     logger.info(f"Client connected from {client_ip}")
@@ -352,10 +325,8 @@ async def audio_websocket(websocket: WebSocket):
                     )
                     continue
 
-                # Auto-detect container format to ensure Groq Whisper decodes correctly
                 suffix = _detect_audio_suffix(audio_bytes)
 
-                # Write audio payload to a temporary file for ASR
                 temp_file = tempfile.NamedTemporaryFile(suffix=suffix, delete=False)
                 temp_filename = temp_file.name
 
@@ -364,7 +335,6 @@ async def audio_websocket(websocket: WebSocket):
                     temp_file.flush()
                     temp_file.close()
 
-                    # Save debug copy if debug flag is enabled
                     if os.getenv("VOICEDESK_DEBUG_AUDIO", "").lower() in {"1", "true", "yes"}:
                         try:
                             with open("debug_last_audio" + suffix, "wb") as dbg:
@@ -376,7 +346,6 @@ async def audio_websocket(websocket: WebSocket):
                         f"Received audio payload: {len(audio_bytes)} bytes, format: {suffix}"
                     )
 
-                    # 1. Automatic Speech Recognition
                     await websocket.send_json({"type": "status", "state": "transcribing"})
                     user_text = await transcribe_audio(temp_filename)
 
@@ -387,7 +356,6 @@ async def audio_websocket(websocket: WebSocket):
                         await websocket.send_json({"type": "status", "state": "listening"})
                         continue
 
-                    # 2. Interleaved LLM generation and Edge TTS streaming
                     await _stream_assistant_turn(websocket, user_text, system_prompt, memory)
 
                 except Exception as process_err:
@@ -451,7 +419,6 @@ async def audio_websocket(websocket: WebSocket):
 
 
 def start_server():
-    """CLI helper to boot the ASGI server using environment parameters."""
     import uvicorn
 
     host = os.getenv("HOST", "0.0.0.0")

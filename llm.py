@@ -1,11 +1,3 @@
-"""
-VoiceDesk - Large Language Model (LLM) Integration
-
-Powers the conversational intelligence of VoiceDesk using Groq Cloud
-with Llama 3 models (e.g. llama-3.3-70b-versatile).
-Provides streaming and non-streaming responses for both WebSocket and CLI interfaces.
-"""
-
 import asyncio
 import logging
 import math
@@ -28,7 +20,6 @@ def _parse_float_env(
     min_value: float,
     max_value: Optional[float] = None,
 ) -> float:
-    """Parse a finite bounded float environment variable cleanly with fallback."""
     try:
         val = float(os.getenv(name, str(default)))
     except (TypeError, ValueError):
@@ -41,7 +32,6 @@ def _parse_float_env(
 
 
 def _parse_int_env(name: str, default: int, *, min_value: int) -> int:
-    """Parse a bounded integer environment variable cleanly with fallback."""
     try:
         val = int(os.getenv(name, str(default)))
     except (TypeError, ValueError):
@@ -60,7 +50,6 @@ def _build_messages(
     memory: Optional[ConversationMemory],
     user_text: str,
 ) -> List[Dict[str, str]]:
-    """Assemble context history and user query into chat schema."""
     messages: List[Dict[str, str]] = []
 
     if system_prompt and system_prompt.strip():
@@ -82,18 +71,6 @@ async def generate_response_stream(
     max_tokens: int = DEFAULT_MAX_TOKENS,
     timeout: float = DEFAULT_LLM_TIMEOUT,
 ) -> AsyncGenerator[str, None]:
-    """
-    Generate a streaming conversational response token-by-token.
-
-    :param user_text: Current user input.
-    :param system_prompt: Persona or instructions.
-    :param memory: Conversation memory instance.
-    :param model: Groq LLM model name.
-    :param temperature: Generation temperature.
-    :param max_tokens: Maximum tokens in response.
-    :param timeout: Request timeout in seconds.
-    :return: Async generator yielding text deltas.
-    """
     clean_user_text = user_text.strip() if user_text else ""
     if not clean_user_text:
         yield "I couldn't hear anything. Could you please repeat that?"
@@ -142,10 +119,6 @@ async def generate_response_async(
     max_tokens: int = DEFAULT_MAX_TOKENS,
     timeout: float = DEFAULT_LLM_TIMEOUT,
 ) -> str:
-    """
-    Generate a complete LLM response asynchronously (non-streaming).
-    Uses direct non-streaming completion when available for lowest latency.
-    """
     clean_user_text = user_text.strip() if user_text else ""
     if not clean_user_text:
         return "I couldn't hear anything. Could you please repeat that?"
@@ -178,7 +151,6 @@ async def generate_response_async(
     except Exception as exc:
         logger.warning(f"Direct non-streaming completion fallback: {exc}")
 
-    # Fallback to streaming accumulator
     full_text = ""
     async for chunk in generate_response_stream(
         user_text=clean_user_text,
@@ -202,9 +174,6 @@ def generate_response(
     max_tokens: int = DEFAULT_MAX_TOKENS,
     timeout: float = DEFAULT_LLM_TIMEOUT,
 ) -> str:
-    """
-    Synchronous wrapper for generating LLM responses, used by CLI scripts.
-    """
     try:
         return asyncio.run(
             generate_response_async(

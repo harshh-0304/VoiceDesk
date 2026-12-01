@@ -1,10 +1,3 @@
-"""
-VoiceDesk - Real-time Streaming Text-to-Speech Engine
-
-Leverages Microsoft Edge TTS for low-latency, neural speech generation.
-Buffers incoming streaming tokens from LLMs and streams complete audio frames.
-"""
-
 import logging
 import os
 import re
@@ -23,7 +16,6 @@ _ABBR_TOKEN_REGEX = re.compile(r"([A-Za-z]+(?:\.[A-Za-z]+)*)$")
 
 
 def _parse_min_flush_chars() -> int:
-    """Safely parse VOICEDESK_TTS_MIN_CHARS at runtime, falling back on invalid values."""
     raw = os.getenv("VOICEDESK_TTS_MIN_CHARS", str(DEFAULT_MIN_FLUSH_CHARS))
     try:
         value = int(raw)
@@ -32,12 +24,10 @@ def _parse_min_flush_chars() -> int:
         return DEFAULT_MIN_FLUSH_CHARS
 
 
-# Backward-compatible module constant kept for callers reading tts_stream.MIN_FLUSH_CHARS
 MIN_FLUSH_CHARS = _parse_min_flush_chars()
 
 
 def get_tts_config() -> dict:
-    """Return active streaming TTS voice and buffering configuration."""
     return {
         "voice": os.getenv("VOICEDESK_VOICE", DEFAULT_VOICE),
         "min_flush_chars": _parse_min_flush_chars(),
@@ -50,10 +40,6 @@ def _ends_with_abbreviation(prefix: str) -> bool:
 
 
 def split_thought_boundaries(buffer: str) -> tuple[str, str]:
-    """
-    Split text buffer at sentence punctuation boundary while preserving abbreviations.
-    Returns (ready_text, remaining_buffer).
-    """
     min_chars = _parse_min_flush_chars()
     if len(buffer) < min_chars or not any(p in buffer for p in [".", "!", "?", "\n"]):
         return "", buffer
@@ -75,7 +61,6 @@ def split_thought_boundaries(buffer: str) -> tuple[str, str]:
 
 
 async def _stream_text_chunk(text: str, voice: str) -> AsyncGenerator[bytes, None]:
-    """Helper to stream audio frames for a synthesized clause or sentence."""
     clean_text = text.strip()
     if not clean_text:
         return
@@ -104,14 +89,6 @@ async def generate_audio_stream(
     text_iterator: AsyncGenerator[str, None],
     voice: Optional[str] = None,
 ) -> AsyncGenerator[bytes, None]:
-    """
-    Consumes an async generator of LLM tokens, buffers them into conversational
-    thought boundaries, and yields audio bytes (MP3 frame chunks) for real-time playback.
-
-    :param text_iterator: Stream of token deltas from LLM.
-    :param voice: Neural voice identifier (falls back to DEFAULT_VOICE).
-    :return: Stream of binary MP3 audio frames.
-    """
     selected_voice = voice or os.getenv("VOICEDESK_VOICE", DEFAULT_VOICE)
     buffer = ""
 
@@ -119,15 +96,12 @@ async def generate_audio_stream(
         async for chunk in text_iterator:
             buffer += chunk
 
-            # Check if we have complete sentences or thought boundaries
-            # Avoid prematurely splitting on short strings or decimals
             ready_text, remaining_buffer = split_thought_boundaries(buffer)
             if ready_text:
                 buffer = remaining_buffer
                 async for audio_chunk in _stream_text_chunk(ready_text, selected_voice):
                     yield audio_chunk
 
-        # Process any trailing content in the buffer
         remaining = buffer.strip()
         if remaining:
             async for audio_chunk in _stream_text_chunk(remaining, selected_voice):
@@ -142,14 +116,6 @@ async def tts_to_file(
     output_file: str,
     voice: Optional[str] = None,
 ) -> bool:
-    """
-    Synthesize text directly into an audio file asynchronously.
-
-    :param text: Text to speak.
-    :param output_file: Target audio file path.
-    :param voice: Voice identifier.
-    :return: True if successful, False otherwise.
-    """
     try:
         import edge_tts
         selected_voice = voice or os.getenv("VOICEDESK_VOICE", DEFAULT_VOICE)
