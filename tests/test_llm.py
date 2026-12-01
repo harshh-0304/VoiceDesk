@@ -8,6 +8,8 @@ import pytest
 
 from llm import (
     _build_messages,
+    _parse_float_env,
+    _parse_int_env,
     generate_response,
     generate_response_async,
     generate_response_stream,
@@ -190,4 +192,42 @@ async def test_generate_response_async_fallback_to_stream(monkeypatch):
         system_prompt="Test persona",
     )
     assert reply == "Fallback reply."
+
+
+@pytest.mark.asyncio
+async def test_generate_response_async_timeout_skips_stream_fallback(monkeypatch):
+    mock_client = MagicMock()
+    mock_client.chat.completions.create = AsyncMock(side_effect=asyncio.TimeoutError())
+    monkeypatch.setattr("llm.get_async_groq_client", lambda: mock_client)
+
+    stream_called = False
+
+    async def fake_stream(*args, **kwargs):
+        nonlocal stream_called
+        stream_called = True
+        yield "Should not execute"
+
+    monkeypatch.setattr("llm.generate_response_stream", fake_stream)
+
+    reply = await generate_response_async(
+        user_text="Hello",
+        system_prompt="Test persona",
+        timeout=0.1,
+    )
+    assert "timed out" in reply.lower()
+    assert stream_called is False
+
+
+def test_env_parsers_fallback_on_invalid_values(monkeypatch):
+    monkeypatch.setenv("VOICEDESK_TEMPERATURE", "nan")
+    assert _parse_float_env("VOICEDESK_TEMPERATURE", 0.7, min_value=0.0, max_value=2.0) == 0.7
+
+    monkeypatch.setenv("VOICEDESK_TEMPERATURE", "5.0")
+    assert _parse_float_env("VOICEDESK_TEMPERATURE", 0.7, min_value=0.0, max_value=2.0) == 0.7
+
+    monkeypatch.setenv("VOICEDESK_MAX_TOKENS", "-10")
+    assert _parse_int_env("VOICEDESK_MAX_TOKENS", 512, min_value=1) == 512
+
+    monkeypatch.setenv("VOICEDESK_MAX_TOKENS", "1024")
+    assert _parse_int_env("VOICEDESK_MAX_TOKENS", 512, min_value=1) == 1024
 
