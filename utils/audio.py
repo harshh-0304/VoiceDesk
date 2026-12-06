@@ -1,10 +1,3 @@
-"""
-VoiceDesk - Audio Recording and Input Utilities
-
-Provides safe microphone capture with dynamic device checks,
-proper resource termination, and format configuration for Whisper ASR.
-"""
-
 import logging
 import os
 import wave
@@ -13,8 +6,11 @@ from typing import Optional
 logger = logging.getLogger("VoiceDesk.Audio")
 
 
+def _is_positive_int(val: object) -> bool:
+    return isinstance(val, int) and not isinstance(val, bool) and val > 0
+
+
 def is_microphone_available() -> bool:
-    """Check if PyAudio is installed and at least one input device exists."""
     try:
         import pyaudio
         pa = pyaudio.PyAudio()
@@ -32,7 +28,6 @@ def is_microphone_available() -> bool:
 
 
 def get_audio_input_devices() -> list[dict]:
-    """Return a list of available audio input devices with index, name, and channels."""
     devices: list[dict] = []
     try:
         import pyaudio
@@ -62,16 +57,15 @@ def record_microphone(
     channels: int = 1,
     chunk_size: int = 1024,
 ) -> Optional[str]:
-    """
-    Record audio from the primary microphone into a 16kHz WAV file.
+    if (
+        not _is_positive_int(duration_seconds)
+        or not _is_positive_int(rate)
+        or not _is_positive_int(channels)
+        or not _is_positive_int(chunk_size)
+    ):
+        logger.error("Recording parameters duration_seconds, rate, channels, and chunk_size must be positive integers.")
+        return None
 
-    :param output_path: Destination path for the WAV recording.
-    :param duration_seconds: Total recording duration in seconds.
-    :param rate: Sampling rate (16000 Hz recommended for Whisper).
-    :param channels: Number of audio channels (1 = mono).
-    :param chunk_size: Buffer size per read.
-    :return: Path to the recorded file if successful, or None on failure.
-    """
     try:
         import pyaudio
     except ImportError:
@@ -97,7 +91,7 @@ def record_microphone(
 
         logger.info(f"Recording microphone for {duration_seconds} seconds ({rate}Hz)...")
         frames = []
-        total_chunks = int(rate / chunk_size * duration_seconds)
+        total_chunks = max(1, int(rate / chunk_size * duration_seconds))
 
         for _ in range(total_chunks):
             data = stream.read(chunk_size, exception_on_overflow=False)
@@ -115,6 +109,11 @@ def record_microphone(
 
     except Exception as exc:
         logger.error(f"Microphone recording failed: {exc}")
+        if output_path and os.path.exists(output_path):
+            try:
+                os.remove(output_path)
+            except OSError:
+                pass
         return None
 
     finally:
