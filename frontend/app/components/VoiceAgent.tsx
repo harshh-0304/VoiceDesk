@@ -6,12 +6,12 @@ import { motion, AnimatePresence } from "framer-motion";
 import AudioVisualizer from "./AudioVisualizer";
 import { cn } from "@/lib/utils";
 
-// Types
 type AgentState = "idle" | "listening" | "thinking" | "speaking";
 
-const SILENCE_ENERGY_THRESHOLD = 12; // Energy level threshold to detect silence
-const SILENCE_DURATION_MS = 4000; // ms of silence before auto-commit
-const MIN_RECORDING_DURATION_MS = 3000; // Must record at least 3s before silence detector activates
+const SILENCE_ENERGY_THRESHOLD = 12;
+const SILENCE_DURATION_MS = 4000;
+const MIN_RECORDING_DURATION_MS = 3000;
+const UI_METER_INTERVAL_MS = 65;
 
 interface SpeechRecognitionEventLike {
     resultIndex: number;
@@ -54,33 +54,69 @@ export default function VoiceAgent() {
     const [copied, setCopied] = useState(false);
     const [latencyMs, setLatencyMs] = useState<number | null>(null);
 
-    // Core Refs
     const wsRef = useRef<WebSocket | null>(null);
     const mediaRecorderRef = useRef<MediaRecorder | null>(null);
     const recognitionRef = useRef<SpeechRecognitionLike | null>(null);
+    const activeStreamRef = useRef<MediaStream | null>(null);
+    const mediaSourceRef = useRef<MediaStreamAudioSourceNode | null>(null);
+    const currentAudioSourceRef = useRef<AudioBufferSourceNode | null>(null);
     const audioChunksRef = useRef<Blob[]>([]);
-    const audioQueueRef = useRef<string[]>([]); // Base64 audio chunks
+    const audioQueueRef = useRef<string[]>([]);
     const isPlayingRef = useRef(false);
+    const pendingIdleRef = useRef(false);
+    const isUnmountingRef = useRef(false);
     const audioContextRef = useRef<AudioContext | null>(null);
     const analyserRef = useRef<AnalyserNode | null>(null);
     const silenceStartRef = useRef<number | null>(null);
     const recordingStartTimeRef = useRef<number>(0);
+    const lastMeterUpdateRef = useRef<number>(0);
     const processingRef = useRef(false);
     const animFrameRef = useRef<number | null>(null);
     const reconnectTimeoutRef = useRef<NodeJS.Timeout | null>(null);
     const heartbeatIntervalRef = useRef<NodeJS.Timeout | null>(null);
     const stateRef = useRef<AgentState>(state);
 
-    // Stable Callback Function Refs for React 19 Lifecycle
     const processAudioQueueRef = useRef<() => void>(() => {});
     const monitorSilenceRef = useRef<() => void>(() => {});
     const connectWebSocketRef = useRef<() => void>(() => {});
-    const startListeningRef = useRef<() => void>(() => {});
     const stopListeningRef = useRef<() => void>(() => {});
 
     useEffect(() => {
         stateRef.current = state;
     }, [state]);
+
+    const releaseAudioNodes = useCallback(() => {
+        if (mediaSourceRef.current) {
+            try {
+                mediaSourceRef.current.disconnect();
+            } catch {}
+            mediaSourceRef.current = null;
+        }
+        if (analyserRef.current) {
+            try {
+                analyserRef.current.disconnect();
+            } catch {}
+            analyserRef.current = null;
+        }
+        if (activeStreamRef.current) {
+            activeStreamRef.current.getTracks().forEach((track) => track.stop());
+            activeStreamRef.current = null;
+        }
+    }, []);
+
+    const stopPlayback = useCallback(() => {
+        audioQueueRef.current = [];
+        isPlayingRef.current = false;
+        pendingIdleRef.current = false;
+        if (currentAudioSourceRef.current) {
+            currentAudioSourceRef.current.onended = null;
+            try {
+                currentAudioSourceRef.current.stop();
+                currentAudioSourceRef.current.disconnect();
+            } catch {}
+            currentAudioSourceRef.current = null;
+        }
+    }, []);
 
     const refreshAudioDevices = useCallback(async () => {
         try {
@@ -136,14 +172,21 @@ export default function VoiceAgent() {
         setLogs((prev) => [...prev.slice(-6), `[${timeStr}] ${msg}`]);
     }, []);
 
-    // Audio Playback Processing
     const processAudioQueue = useCallback(async () => {
-        if (isPlayingRef.current || audioQueueRef.current.length === 0) return;
+        if (isPlayingRef.current) return;
+        if (audioQueueRef.current.length === 0) {
+            if (pendingIdleRef.current) {
+                pendingIdleRef.current = false;
+                setState("idle");
+            }
+            return;
+        }
 
         isPlayingRef.current = true;
         const chunk = audioQueueRef.current.shift();
         if (!chunk) {
             isPlayingRef.current = false;
+            processAudioQueueRef.current();
             return;
         }
 
@@ -166,11 +209,18 @@ export default function VoiceAgent() {
             audioContextRef.current.decodeAudioData(
                 bytes.buffer,
                 (audioBuffer) => {
-                    if (!audioContextRef.current) return;
+                    if (!audioContextRef.current || isUnmountingRef.current) {
+                        isPlayingRef.current = false;
+                        return;
+                    }
                     const source = audioContextRef.current.createBufferSource();
+                    currentAudioSourceRef.current = source;
                     source.buffer = audioBuffer;
                     source.connect(audioContextRef.current.destination);
                     source.onended = () => {
+                        if (currentAudioSourceRef.current === source) {
+                            currentAudioSourceRef.current = null;
+                        }
                         isPlayingRef.current = false;
                         processAudioQueueRef.current();
                     };
@@ -193,7 +243,6 @@ export default function VoiceAgent() {
         processAudioQueueRef.current = processAudioQueue;
     }, [processAudioQueue]);
 
-    // Stop recording and send audio
     const stopListening = useCallback(() => {
         if (animFrameRef.current) {
             cancelAnimationFrame(animFrameRef.current);
@@ -203,28 +252,28 @@ export default function VoiceAgent() {
         if (recognitionRef.current) {
             try {
                 recognitionRef.current.stop();
-            } catch {
-                // Ignore errors when stopping already inactive recognition
-            }
+            } catch {}
         }
 
         if (mediaRecorderRef.current && mediaRecorderRef.current.state !== "inactive") {
             processingRef.current = true;
             mediaRecorderRef.current.stop();
+        } else {
+            releaseAudioNodes();
         }
-    }, []);
+    }, [releaseAudioNodes]);
 
     useEffect(() => {
         stopListeningRef.current = stopListening;
     }, [stopListening]);
 
-    // Send query to VoiceDesk backend (via text or transcribed voice)
     const sendTextQuery = useCallback((queryText: string) => {
         const prompt = queryText.trim();
         if (!prompt) return;
 
         if (!wsRef.current || wsRef.current.readyState !== WebSocket.OPEN) {
             addLog("Error: Backend is offline. Connecting...");
+            setState("idle");
             connectWebSocketRef.current();
             return;
         }
@@ -232,6 +281,7 @@ export default function VoiceAgent() {
         wsRef.current.send(JSON.stringify({ type: "text_query", text: prompt }));
         setTranscription(prompt);
         setAssistantResponse("");
+        pendingIdleRef.current = false;
         setState("thinking");
         addLog(`User: "${prompt}"`);
     }, [addLog]);
@@ -253,7 +303,19 @@ export default function VoiceAgent() {
         addLog("Conversation context cleared.");
     }, [addLog]);
 
-    // VAD & silence polling
+    const updateMeterSample = useCallback((dataArray: Uint8Array, now: number) => {
+        if (now - lastMeterUpdateRef.current < UI_METER_INTERVAL_MS) return;
+        lastMeterUpdateRef.current = now;
+        const maxBin = Math.min(dataArray.length, 35);
+        let vocalEnergy = 0;
+        for (let i = 2; i < maxBin; i++) {
+            vocalEnergy += dataArray[i];
+        }
+        const vocalAverage = vocalEnergy / Math.max(1, maxBin - 2);
+        setMicVolume(Math.min(100, Math.round((vocalAverage / 128) * 100 * 2.5)));
+        setFreqData(Array.from(dataArray.slice(0, 60)));
+    }, []);
+
     const monitorSilence = useCallback(() => {
         if (stateRef.current !== "listening") return;
         if (!analyserRef.current) return;
@@ -262,22 +324,15 @@ export default function VoiceAgent() {
         const dataArray = new Uint8Array(bufferLength);
         analyserRef.current.getByteFrequencyData(dataArray);
 
-        // Measure energy in human vocal range (bins 2 to 35, ~80Hz to ~3500Hz)
         let vocalEnergy = 0;
         const maxBin = Math.min(bufferLength, 35);
         for (let i = 2; i < maxBin; i++) {
             vocalEnergy += dataArray[i];
         }
-        const vocalAverage = vocalEnergy / (maxBin - 2);
-
-        // Update live VU volume meter (0-100)
-        setMicVolume(Math.min(100, Math.round((vocalAverage / 128) * 100 * 2.5)));
-
-        // Visualizer snapshot
-        setFreqData(Array.from(dataArray.slice(0, 60)));
-
+        const vocalAverage = vocalEnergy / Math.max(1, maxBin - 2);
         const now = performance.now();
-        // Give user minimum recording duration before silence detector activates
+        updateMeterSample(dataArray, now);
+
         if (now - recordingStartTimeRef.current < MIN_RECORDING_DURATION_MS) {
             silenceStartRef.current = null;
         } else if (vocalAverage > SILENCE_ENERGY_THRESHOLD) {
@@ -295,15 +350,16 @@ export default function VoiceAgent() {
         animFrameRef.current = requestAnimationFrame(() => {
             monitorSilenceRef.current();
         });
-    }, [addLog]);
+    }, [addLog, updateMeterSample]);
 
     useEffect(() => {
         monitorSilenceRef.current = monitorSilence;
     }, [monitorSilence]);
 
-    // Start microphone capture with Native Chrome Speech Recognition + Visualizer
     const startListening = useCallback(async () => {
         try {
+            releaseAudioNodes();
+
             if (!audioContextRef.current) {
                 audioContextRef.current = new (window.AudioContext || (window as unknown as { webkitAudioContext: typeof AudioContext }).webkitAudioContext)();
             }
@@ -321,32 +377,26 @@ export default function VoiceAgent() {
             const stream = await navigator.mediaDevices.getUserMedia({
                 audio: audioConstraints,
             });
+            activeStreamRef.current = stream;
 
             refreshAudioDevices();
 
             const source = audioContextRef.current.createMediaStreamSource(stream);
+            mediaSourceRef.current = source;
             analyserRef.current = audioContextRef.current.createAnalyser();
             analyserRef.current.fftSize = 512;
             analyserRef.current.smoothingTimeConstant = 0.5;
             source.connect(analyserRef.current);
 
-            // Animate visualizer frequency bars
             const monitorVisualizer = () => {
                 if (!analyserRef.current) return;
                 const bufferLength = analyserRef.current.frequencyBinCount;
                 const dataArray = new Uint8Array(bufferLength);
                 analyserRef.current.getByteFrequencyData(dataArray);
-
-                setFreqData(Array.from(dataArray.slice(0, 60)));
-
-                let energy = 0;
-                for (let i = 2; i < 35; i++) energy += dataArray[i];
-                setMicVolume(Math.min(100, Math.round((energy / 33 / 128) * 100 * 2.5)));
-
+                updateMeterSample(dataArray, performance.now());
                 animFrameRef.current = requestAnimationFrame(monitorVisualizer);
             };
 
-            // Check if Native Chrome Speech Recognition is available
             const SpeechRec = typeof window !== "undefined"
                 ? ((window as unknown as { SpeechRecognition?: new () => SpeechRecognitionLike; webkitSpeechRecognition?: new () => SpeechRecognitionLike }).SpeechRecognition ||
                    (window as unknown as { SpeechRecognition?: new () => SpeechRecognitionLike; webkitSpeechRecognition?: new () => SpeechRecognitionLike }).webkitSpeechRecognition)
@@ -383,7 +433,8 @@ export default function VoiceAgent() {
                         cancelAnimationFrame(animFrameRef.current);
                         animFrameRef.current = null;
                     }
-                    stream.getTracks().forEach((t) => t.stop());
+                    releaseAudioNodes();
+                    recognitionRef.current = null;
 
                     if (finalSpeech.trim()) {
                         addLog(`Captured: "${finalSpeech.trim()}"`);
@@ -401,15 +452,26 @@ export default function VoiceAgent() {
                     } else if (err.error === "not-allowed") {
                         addLog("Error: Microphone permission was denied in Chrome.");
                     }
+                    if (animFrameRef.current) {
+                        cancelAnimationFrame(animFrameRef.current);
+                        animFrameRef.current = null;
+                    }
+                    releaseAudioNodes();
+                    recognitionRef.current = null;
                     setState("idle");
                 };
 
                 recognitionRef.current = rec;
-                rec.start();
+                try {
+                    rec.start();
+                } catch (startErr) {
+                    releaseAudioNodes();
+                    recognitionRef.current = null;
+                    throw startErr;
+                }
                 return;
             }
 
-            // Fallback: MediaRecorder if SpeechRecognition is not supported
             const mimeType = typeof MediaRecorder !== "undefined" && MediaRecorder.isTypeSupported("audio/webm;codecs=opus")
                 ? "audio/webm;codecs=opus"
                 : typeof MediaRecorder !== "undefined" && MediaRecorder.isTypeSupported("audio/webm")
@@ -427,22 +489,26 @@ export default function VoiceAgent() {
             };
 
             mediaRecorderRef.current.onstop = () => {
-                if (mediaRecorderRef.current?.stream) {
-                    mediaRecorderRef.current.stream.getTracks().forEach((track) => track.stop());
-                }
+                releaseAudioNodes();
 
                 if (processingRef.current) {
                     const actualType = mediaRecorderRef.current?.mimeType || "audio/webm";
                     const blob = new Blob(audioChunksRef.current, { type: actualType });
                     const reader = new FileReader();
+                    reader.onerror = () => {
+                        addLog("Error: Failed to encode audio recording.");
+                        audioChunksRef.current = [];
+                        setState("idle");
+                    };
                     reader.onloadend = () => {
-                        const result = reader.result as string;
+                        const result = typeof reader.result === "string" ? reader.result : "";
                         const base64data = result.split(",")[1];
                         if (base64data && wsRef.current?.readyState === WebSocket.OPEN) {
                             addLog(`Sending ${Math.round(blob.size / 1024)} KB audio to server...`);
                             wsRef.current.send(
                                 JSON.stringify({ type: "commit", audio_data: base64data })
                             );
+                            pendingIdleRef.current = false;
                             setState("thinking");
                             setAssistantResponse("");
                         } else {
@@ -467,17 +533,21 @@ export default function VoiceAgent() {
             });
         } catch (err) {
             console.error("Microphone Access Error:", err);
+            releaseAudioNodes();
             addLog("Error: Microphone access denied or unavailable.");
             setState("idle");
         }
-    }, [addLog, selectedDeviceId, refreshAudioDevices, sendTextQuery]);
+    }, [addLog, refreshAudioDevices, releaseAudioNodes, selectedDeviceId, sendTextQuery, updateMeterSample]);
 
-    useEffect(() => {
-        startListeningRef.current = startListening;
-    }, [startListening]);
-
-    // WebSocket link
     const connectWebSocket = useCallback(() => {
+        if (
+            wsRef.current &&
+            (wsRef.current.readyState === WebSocket.OPEN ||
+                wsRef.current.readyState === WebSocket.CONNECTING)
+        ) {
+            return;
+        }
+
         if (reconnectTimeoutRef.current) {
             clearTimeout(reconnectTimeoutRef.current);
             reconnectTimeoutRef.current = null;
@@ -502,12 +572,16 @@ export default function VoiceAgent() {
         };
 
         ws.onclose = () => {
+            if (wsRef.current === ws) {
+                wsRef.current = null;
+            }
             setIsConnected(false);
             setLatencyMs(null);
             if (heartbeatIntervalRef.current) {
                 clearInterval(heartbeatIntervalRef.current);
                 heartbeatIntervalRef.current = null;
             }
+            if (isUnmountingRef.current) return;
             addLog("Connection severed. Retrying in 3 seconds...");
             reconnectTimeoutRef.current = setTimeout(() => {
                 connectWebSocketRef.current();
@@ -537,15 +611,23 @@ export default function VoiceAgent() {
                     if (msg.text) setAssistantResponse(msg.text);
                 } else if (msg.type === "status") {
                     if (msg.state === "speaking") {
+                        pendingIdleRef.current = false;
                         setState("speaking");
                     } else if (msg.state === "listening") {
-                        setState("idle");
+                        if (isPlayingRef.current || audioQueueRef.current.length > 0) {
+                            pendingIdleRef.current = true;
+                        } else {
+                            setState("idle");
+                        }
                     }
                 } else if (msg.type === "audio_stream") {
                     audioQueueRef.current.push(msg.data);
                     processAudioQueueRef.current();
                 } else if (msg.type === "error") {
                     addLog(`Server: ${msg.message}`);
+                    if (!isPlayingRef.current && audioQueueRef.current.length === 0) {
+                        setState("idle");
+                    }
                 }
             } catch (err) {
                 console.error("Failed to parse websocket message:", err);
@@ -558,19 +640,39 @@ export default function VoiceAgent() {
     }, [connectWebSocket]);
 
     useEffect(() => {
+        isUnmountingRef.current = false;
         connectWebSocket();
         return () => {
+            isUnmountingRef.current = true;
             if (reconnectTimeoutRef.current) clearTimeout(reconnectTimeoutRef.current);
             if (heartbeatIntervalRef.current) clearInterval(heartbeatIntervalRef.current);
             if (animFrameRef.current) cancelAnimationFrame(animFrameRef.current);
+            if (recognitionRef.current) {
+                try {
+                    recognitionRef.current.stop();
+                } catch {}
+            }
+            if (mediaRecorderRef.current && mediaRecorderRef.current.state !== "inactive") {
+                processingRef.current = false;
+                try {
+                    mediaRecorderRef.current.stop();
+                } catch {}
+            }
+            stopPlayback();
+            releaseAudioNodes();
+            if (audioContextRef.current && audioContextRef.current.state !== "closed") {
+                void audioContextRef.current.close().catch(() => {});
+            }
             if (wsRef.current) wsRef.current.close();
         };
-    }, [connectWebSocket]);
+    }, [connectWebSocket, releaseAudioNodes, stopPlayback]);
 
     const handleReset = () => {
+        processingRef.current = false;
+        stopListening();
+        stopPlayback();
         setState("idle");
-        isPlayingRef.current = false;
-        audioQueueRef.current = [];
+        setMicVolume(0);
         setAssistantResponse("");
         setTranscription("");
         setLogs([]);
@@ -590,7 +692,6 @@ export default function VoiceAgent() {
 
     return (
         <div className="flex flex-col items-center justify-center w-full min-h-[80vh] space-y-10">
-            {/* Header Badge */}
             <motion.div
                 initial={{ opacity: 0, y: -20 }}
                 animate={{ opacity: 1, y: 0 }}
@@ -629,9 +730,7 @@ export default function VoiceAgent() {
                 </div>
             </motion.div>
 
-            {/* Core Interaction Sphere */}
             <div className="relative w-80 h-80 flex items-center justify-center">
-                {/* Dynamic Ambient Aura */}
                 <motion.div
                     animate={{
                         scale: state === "listening" ? [1, 1.25, 1] : state === "speaking" ? [1, 1.15, 1] : 1,
@@ -641,7 +740,6 @@ export default function VoiceAgent() {
                     className="absolute inset-0 bg-purple-600 rounded-full blur-3xl pointer-events-none"
                 />
 
-                {/* Primary Interaction Button */}
                 <motion.button
                     type="button"
                     whileHover={{ scale: 1.05 }}
@@ -689,7 +787,6 @@ export default function VoiceAgent() {
                     </AnimatePresence>
                 </motion.button>
 
-                {/* Reset Trigger */}
                 <button
                     type="button"
                     onClick={handleReset}
@@ -699,7 +796,6 @@ export default function VoiceAgent() {
                 </button>
             </div>
 
-            {/* Live Status Hint */}
             <div className="text-xs font-mono text-center tracking-wide h-6">
                 {state === "listening" ? (
                     <span className="text-purple-300 animate-pulse font-semibold">
@@ -720,7 +816,6 @@ export default function VoiceAgent() {
                 )}
             </div>
 
-            {/* Quick Interactive Prompt Bar */}
             <form
                 onSubmit={handleSendText}
                 className="w-full max-w-xl flex items-center gap-2 glass rounded-full px-4 py-2 border border-purple-500/30 focus-within:border-purple-400 transition-colors shadow-[0_0_15px_rgba(168,85,247,0.1)]"
@@ -742,7 +837,6 @@ export default function VoiceAgent() {
                 </button>
             </form>
 
-            {/* Live Conversation Display */}
             {(transcription || assistantResponse) && (
                 <motion.div
                     initial={{ opacity: 0, y: 10 }}
@@ -789,7 +883,6 @@ export default function VoiceAgent() {
                 </motion.div>
             )}
 
-            {/* Input Device Selector & Audio Level */}
             <div className="flex flex-wrap items-center justify-between w-full max-w-4xl px-4 py-2 glass rounded-lg text-xs font-mono border border-purple-500/20 gap-3">
                 <div className="flex items-center gap-2 flex-1 min-w-[260px]">
                     <Mic size={14} className="text-purple-400 shrink-0" />
@@ -825,14 +918,12 @@ export default function VoiceAgent() {
                 </div>
             </div>
 
-            {/* Visualizer & System Logs */}
             <motion.div
                 initial={{ opacity: 0, y: 20 }}
                 animate={{ opacity: 1, y: 0 }}
                 transition={{ delay: 0.15 }}
                 className="w-full max-w-4xl grid grid-cols-1 md:grid-cols-2 gap-6"
             >
-                {/* Audio Spectrum Visualizer */}
                 <div className="glass rounded-xl p-6 relative overflow-hidden flex items-center justify-center border border-purple-500/10 min-h-[180px]">
                     <div className="absolute top-3 left-4 text-[10px] font-mono text-purple-400/60 flex items-center gap-2">
                         <Zap size={10} /> FREQUENCY_DOMAIN
@@ -844,7 +935,6 @@ export default function VoiceAgent() {
                     />
                 </div>
 
-                {/* System Logs Stream */}
                 <div className="glass rounded-xl p-4 font-mono text-xs h-48 overflow-y-auto border border-purple-500/10 bg-black/20">
                     <div className="sticky top-0 bg-transparent text-purple-400/60 mb-2 text-[10px] flex items-center justify-between">
                         <span className="flex items-center gap-2"><Terminal size={10} /> SYSTEM_TELEMETRY</span>
