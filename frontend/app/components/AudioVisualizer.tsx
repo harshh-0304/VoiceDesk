@@ -5,7 +5,7 @@ import { useEffect, useRef } from "react";
 interface AudioVisualizerProps {
     isListening: boolean;
     isSpeaking: boolean;
-    audioData?: number[]; // Frequency data (0-255)
+    audioData?: number[];
 }
 
 export default function AudioVisualizer({
@@ -14,6 +14,21 @@ export default function AudioVisualizer({
     audioData,
 }: AudioVisualizerProps) {
     const canvasRef = useRef<HTMLCanvasElement>(null);
+    const isListeningRef = useRef(isListening);
+    const isSpeakingRef = useRef(isSpeaking);
+    const audioDataRef = useRef(audioData);
+
+    useEffect(() => {
+        isListeningRef.current = isListening;
+    }, [isListening]);
+
+    useEffect(() => {
+        isSpeakingRef.current = isSpeaking;
+    }, [isSpeaking]);
+
+    useEffect(() => {
+        audioDataRef.current = audioData;
+    }, [audioData]);
 
     useEffect(() => {
         const canvas = canvasRef.current;
@@ -22,7 +37,6 @@ export default function AudioVisualizer({
         const ctx = canvas.getContext("2d");
         if (!ctx) return;
 
-        // Support high-DPI displays for ultra-crisp audio bars
         const dpr = window.devicePixelRatio || 1;
         const displayWidth = 480;
         const displayHeight = 90;
@@ -40,16 +54,17 @@ export default function AudioVisualizer({
             const width = displayWidth;
             const height = displayHeight;
             const centerY = height / 2;
+            const listening = isListeningRef.current;
+            const speaking = isSpeakingRef.current;
+            const freqs = audioDataRef.current;
 
-            ctx.save();
-            ctx.scale(dpr, dpr);
+            ctx.setTransform(dpr, 0, 0, dpr, 0, 0);
             ctx.clearRect(0, 0, width, height);
             ctx.lineCap = "round";
 
-            // Dynamic color state
-            let color = "rgba(107, 114, 128, 0.4)"; // Gray (Idle)
-            if (isListening) color = "rgba(168, 85, 247, 0.85)"; // Purple (Listening)
-            if (isSpeaking) color = "rgba(52, 211, 153, 0.85)"; // Emerald (Speaking)
+            let color = "rgba(107, 114, 128, 0.4)";
+            if (listening) color = "rgba(168, 85, 247, 0.85)";
+            if (speaking) color = "rgba(52, 211, 153, 0.85)";
 
             ctx.fillStyle = color;
 
@@ -62,12 +77,12 @@ export default function AudioVisualizer({
             for (let i = 0; i < bars; i++) {
                 let barHeight = 4;
 
-                if ((isListening || isSpeaking) && audioData && audioData.length > 0) {
-                    const dataIndex = Math.floor((i / bars) * audioData.length);
-                    const rawVal = audioData[dataIndex] || 0;
+                if ((listening || speaking) && freqs && freqs.length > 0) {
+                    const dataIndex = Math.floor((i / bars) * freqs.length);
+                    const rawVal = freqs[dataIndex] || 0;
                     barHeight = 6 + (rawVal / 255) * (height * 0.7);
-                    if (isSpeaking) barHeight = Math.max(barHeight, 10 + Math.sin(time + i * 0.4) * 20);
-                } else if (isListening) {
+                    if (speaking) barHeight = Math.max(barHeight, 10 + Math.sin(time + i * 0.4) * 20);
+                } else if (listening) {
                     const noise = Math.sin(time + i * 0.3) * 12;
                     barHeight = 8 + Math.abs(noise);
                 } else {
@@ -78,20 +93,20 @@ export default function AudioVisualizer({
                 ctx.fillRect(x, centerY - barHeight / 2, barWidth, barHeight);
             }
 
-            ctx.restore();
             animationId = requestAnimationFrame(draw);
         };
 
         draw();
 
         return () => cancelAnimationFrame(animationId);
-    }, [isListening, isSpeaking, audioData]);
+    }, []);
 
     return (
         <canvas
             ref={canvasRef}
             width={480}
             height={90}
+            aria-hidden="true"
             className="w-full max-w-md h-24 block"
         />
     );

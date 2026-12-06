@@ -6,55 +6,49 @@ export default function Particles() {
     const canvasRef = useRef<HTMLCanvasElement>(null);
 
     useEffect(() => {
+        if (window.matchMedia("(prefers-reduced-motion: reduce)").matches) return;
+
         const canvas = canvasRef.current;
         if (!canvas) return;
         const ctx = canvas.getContext("2d");
         if (!ctx) return;
 
-        const particles: {
-            x: number;
-            y: number;
-            size: number;
-            speedX: number;
-            speedY: number;
-            opacity: number;
-        }[] = [];
-        const particleCount = 45;
+        let cssWidth = window.innerWidth;
+        let cssHeight = window.innerHeight;
 
         const resize = () => {
             const dpr = window.devicePixelRatio || 1;
-            canvas.width = window.innerWidth * dpr;
-            canvas.height = window.innerHeight * dpr;
-            ctx.scale(dpr, dpr);
+            cssWidth = window.innerWidth;
+            cssHeight = window.innerHeight;
+            canvas.width = cssWidth * dpr;
+            canvas.height = cssHeight * dpr;
+            ctx.setTransform(dpr, 0, 0, dpr, 0, 0);
         };
         window.addEventListener("resize", resize);
         resize();
 
-        // Initialize particle field
-        for (let i = 0; i < particleCount; i++) {
-            particles.push({
-                x: Math.random() * canvas.width,
-                y: Math.random() * canvas.height,
-                size: Math.random() * 2 + 1,
-                speedX: (Math.random() - 0.5) * 0.4,
-                speedY: (Math.random() - 0.5) * 0.4,
-                opacity: Math.random() * 0.4 + 0.1,
-            });
-        }
+        const particleCount = 45;
+        const particles = Array.from({ length: particleCount }, () => ({
+            x: Math.random() * cssWidth,
+            y: Math.random() * cssHeight,
+            size: Math.random() * 2 + 1,
+            speedX: (Math.random() - 0.5) * 0.4,
+            speedY: (Math.random() - 0.5) * 0.4,
+            opacity: Math.random() * 0.4 + 0.1,
+        }));
 
         let animId: number;
         const animate = () => {
-            ctx.clearRect(0, 0, canvas.width, canvas.height);
+            ctx.clearRect(0, 0, cssWidth, cssHeight);
 
             particles.forEach((p) => {
                 p.x += p.speedX;
                 p.y += p.speedY;
 
-                // Screen boundary wrapping
-                if (p.x < 0) p.x = canvas.width;
-                if (p.x > canvas.width) p.x = 0;
-                if (p.y < 0) p.y = canvas.height;
-                if (p.y > canvas.height) p.y = 0;
+                if (p.x < 0) p.x = cssWidth;
+                if (p.x > cssWidth) p.x = 0;
+                if (p.y < 0) p.y = cssHeight;
+                if (p.y > cssHeight) p.y = 0;
 
                 ctx.beginPath();
                 ctx.arc(p.x, p.y, p.size, 0, Math.PI * 2);
@@ -76,6 +70,7 @@ export default function Particles() {
     return (
         <canvas
             ref={canvasRef}
+            aria-hidden="true"
             className="fixed inset-0 z-0 pointer-events-none opacity-60"
         />
     );
