@@ -1,5 +1,6 @@
 import asyncio
 import base64
+from contextlib import asynccontextmanager
 import json
 import logging
 import os
@@ -9,6 +10,7 @@ import time
 from dotenv import load_dotenv
 from fastapi import FastAPI, WebSocket, WebSocketDisconnect
 from fastapi.middleware.cors import CORSMiddleware
+from fastapi.responses import JSONResponse
 
 from asr import transcribe_audio
 from llm import (
@@ -21,6 +23,7 @@ from llm import (
 from memory import ConversationMemory
 from tts_stream import DEFAULT_VOICE, generate_audio_stream, get_tts_config
 from utils.audio import get_audio_input_devices
+from utils.groq_client import close_groq_client
 
 logging.basicConfig(
     level=os.getenv("LOG_LEVEL", "INFO").upper(),
@@ -74,19 +77,29 @@ def _decode_audio_payload(audio_b64: object, max_bytes: int = MAX_AUDIO_BYTES) -
 SERVICE_VERSION = "1.2.0"
 SERVER_START_TIME = time.time()
 
+@asynccontextmanager
+async def lifespan(_app: FastAPI):
+    yield
+    await close_groq_client()
+
+
 app = FastAPI(
     title="VoiceDesk Audio AI Server",
     description="Real-time voice assistant API with Groq Whisper ASR, LLaMA 3, and Edge TTS streaming.",
     version=SERVICE_VERSION,
+    lifespan=lifespan,
 )
 
-cors_env = os.getenv("CORS_ORIGINS", "http://localhost:3000,http://127.0.0.1:3000,*")
-allowed_origins = [origin.strip() for origin in cors_env.split(",") if origin.strip()]
+cors_env = os.getenv("CORS_ORIGINS", "http://localhost:3000,http://127.0.0.1:3000")
+allowed_origins = [origin.strip() for origin in cors_env.split(",") if origin.strip()] or [
+    "http://localhost:3000",
+    "http://127.0.0.1:3000",
+]
 
 app.add_middleware(
     CORSMiddleware,
-    allow_origins=allowed_origins or ["*"],
-    allow_credentials=True,
+    allow_origins=allowed_origins,
+    allow_credentials="*" not in allowed_origins,
     allow_methods=["*"],
     allow_headers=["*"],
 )
@@ -129,21 +142,30 @@ async def root():
 
 @app.get("/health")
 async def health_check():
-    has_groq_key = bool(os.getenv("GROQ_API_KEY"))
+    has_groq_key = bool((os.getenv("GROQ_API_KEY") or "").strip())
     return {
         "status": "healthy" if has_groq_key else "degraded",
         "groq_configured": has_groq_key,
-        "default_model": os.getenv("VOICEDESK_MODEL", DEFAULT_LLM_MODEL),
-        "default_voice": os.getenv("VOICEDESK_VOICE", DEFAULT_VOICE),
+        "default_model": (os.getenv("VOICEDESK_MODEL") or "").strip() or DEFAULT_LLM_MODEL,
+        "default_voice": (os.getenv("VOICEDESK_VOICE") or "").strip() or DEFAULT_VOICE,
     }
+
+
+@app.get("/ready")
+async def readiness_check():
+    has_groq_key = bool((os.getenv("GROQ_API_KEY") or "").strip())
+    return JSONResponse(
+        status_code=200 if has_groq_key else 503,
+        content={"ready": has_groq_key, "groq_configured": has_groq_key},
+    )
 
 
 @app.get("/api/info")
 async def server_info():
     return {
         "name": "VoiceDesk Real-Time Voice Engine",
-        "model": os.getenv("VOICEDESK_MODEL", DEFAULT_LLM_MODEL),
-        "voice": os.getenv("VOICEDESK_VOICE", DEFAULT_VOICE),
+        "model": (os.getenv("VOICEDESK_MODEL") or "").strip() or DEFAULT_LLM_MODEL,
+        "voice": (os.getenv("VOICEDESK_VOICE") or "").strip() or DEFAULT_VOICE,
         "sample_rate": 16000,
         "format": "audio/wav",
     }
@@ -156,13 +178,13 @@ async def server_stats():
         "uptime_seconds": round(time.time() - SERVER_START_TIME, 2),
         "version": SERVICE_VERSION,
         "max_audio_bytes": MAX_AUDIO_BYTES,
-        "active_model": os.getenv("VOICEDESK_MODEL", DEFAULT_LLM_MODEL),
+        "active_model": (os.getenv("VOICEDESK_MODEL") or "").strip() or DEFAULT_LLM_MODEL,
         "active_voice": tts_cfg["voice"],
         "tts_min_flush_chars": tts_cfg["min_flush_chars"],
         "llm_timeout": DEFAULT_LLM_TIMEOUT,
         "temperature": DEFAULT_TEMPERATURE,
         "max_tokens": DEFAULT_MAX_TOKENS,
-        "groq_configured": bool(os.getenv("GROQ_API_KEY")),
+        "groq_configured": bool((os.getenv("GROQ_API_KEY") or "").strip()),
     }
 
 
@@ -222,7 +244,7 @@ async def list_voices():
 
 @app.get("/api/devices")
 async def audio_devices():
-    devices = get_audio_input_devices()
+    devices = await asyncio.to_thread(get_audio_input_devices)
     return {
         "count": len(devices),
         "devices": devices,
@@ -285,8 +307,19 @@ async def _stream_assistant_turn(
     await websocket.send_json({"type": "status", "state": "listening"})
 
 
+def _is_origin_allowed(origin: str) -> bool:
+    if not origin or "*" in allowed_origins:
+        return True
+    return origin in allowed_origins
+
+
 @app.websocket("/ws/audio")
 async def audio_websocket(websocket: WebSocket):
+    origin = websocket.headers.get("origin", "")
+    if not _is_origin_allowed(origin):
+        await websocket.close(code=1008)
+        return
+
     await websocket.accept()
     client_ip = websocket.client.host if websocket.client else "unknown"
     logger.info(f"Client connected from {client_ip}")
@@ -303,6 +336,12 @@ async def audio_websocket(websocket: WebSocket):
             except json.JSONDecodeError:
                 await websocket.send_json(
                     {"type": "error", "message": "Invalid JSON format received."}
+                )
+                continue
+
+            if not isinstance(message, dict):
+                await websocket.send_json(
+                    {"type": "error", "message": "Expected a JSON object payload."}
                 )
                 continue
 
@@ -421,8 +460,15 @@ async def audio_websocket(websocket: WebSocket):
 def start_server():
     import uvicorn
 
-    host = os.getenv("HOST", "0.0.0.0")
-    port = int(os.getenv("PORT", "8000"))
+    host = (os.getenv("HOST") or "").strip() or "0.0.0.0"
+    raw_port = os.getenv("PORT", "8000")
+    try:
+        port = int(raw_port)
+        if not (1 <= port <= 65535):
+            raise ValueError
+    except (TypeError, ValueError):
+        logger.warning(f"Invalid PORT '{raw_port}', falling back to 8000")
+        port = 8000
     logger.info(f"Starting VoiceDesk server on http://{host}:{port}")
     uvicorn.run("server:app", host=host, port=port, reload=False)
 
