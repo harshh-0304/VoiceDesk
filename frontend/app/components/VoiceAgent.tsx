@@ -699,6 +699,7 @@ export default function VoiceAgent() {
             >
                 <div className="flex items-center space-x-3">
                     <div
+                        aria-hidden="true"
                         className={cn(
                             "w-3 h-3 rounded-full transition-all duration-300",
                             isConnected
@@ -706,6 +707,7 @@ export default function VoiceAgent() {
                                 : "bg-rose-500 shadow-[0_0_10px_#f43f5e]"
                         )}
                     />
+                    <span className="sr-only">{isConnected ? "Connected" : "Disconnected"}</span>
                     <span className="text-xs font-bold tracking-[0.2em] text-purple-100 font-orbitron">
                         VOICEDESK // SHADOW_MONARCH
                     </span>
@@ -796,7 +798,7 @@ export default function VoiceAgent() {
                 </button>
             </div>
 
-            <div className="text-xs font-mono text-center tracking-wide h-6">
+            <div role="status" aria-live="polite" className="text-xs font-mono text-center tracking-wide min-h-6">
                 {state === "listening" ? (
                     <span className="text-purple-300 animate-pulse font-semibold">
                         ● Listening... Speak now (click orb again when done)
@@ -822,6 +824,7 @@ export default function VoiceAgent() {
             >
                 <input
                     type="text"
+                    aria-label="Prompt text input"
                     value={textInput}
                     onChange={(e) => setTextInput(e.target.value)}
                     placeholder="Type a question or click the mic orb above to speak..."
@@ -830,7 +833,7 @@ export default function VoiceAgent() {
                 <button
                     type="submit"
                     disabled={!textInput.trim() || !isConnected}
-                    className="px-4 py-1.5 rounded-full bg-purple-600/70 hover:bg-purple-600 text-purple-100 text-xs font-mono flex items-center gap-1.5 transition-all disabled:opacity-30 disabled:cursor-not-allowed cursor-pointer"
+                    className="px-4 py-1.5 rounded-full bg-purple-600/70 hover:bg-purple-600 text-purple-100 text-xs font-mono flex items-center gap-1.5 transition-all disabled:opacity-30 disabled:cursor-not-allowed cursor-pointer focus-visible:outline-2 focus-visible:outline-purple-400"
                 >
                     <Send size={13} />
                     <span>SEND</span>
@@ -839,6 +842,7 @@ export default function VoiceAgent() {
 
             {(transcription || assistantResponse) && (
                 <motion.div
+                    aria-live="polite"
                     initial={{ opacity: 0, y: 10 }}
                     animate={{ opacity: 1, y: 0 }}
                     className="w-full max-w-2xl glass rounded-xl p-5 border border-purple-500/20 text-sm space-y-3"
@@ -885,12 +889,13 @@ export default function VoiceAgent() {
 
             <div className="flex flex-wrap items-center justify-between w-full max-w-4xl px-4 py-2 glass rounded-lg text-xs font-mono border border-purple-500/20 gap-3">
                 <div className="flex items-center gap-2 flex-1 min-w-[260px]">
-                    <Mic size={14} className="text-purple-400 shrink-0" />
-                    <span className="text-gray-400 shrink-0 text-[11px]">ACTIVE MIC:</span>
+                    <Mic size={14} className="text-purple-400 shrink-0" aria-hidden="true" />
+                    <label htmlFor="mic-device-select" className="text-gray-400 shrink-0 text-[11px]">ACTIVE MIC:</label>
                     <select
+                        id="mic-device-select"
                         value={selectedDeviceId}
                         onChange={(e) => setSelectedDeviceId(e.target.value)}
-                        className="bg-black/60 border border-purple-500/30 rounded px-2 py-1 text-purple-200 outline-none text-xs flex-1 cursor-pointer truncate hover:border-purple-400 transition-colors"
+                        className="bg-black/60 border border-purple-500/30 rounded px-2 py-1 text-purple-200 outline-none text-xs flex-1 cursor-pointer truncate hover:border-purple-400 transition-colors focus-visible:outline-2 focus-visible:outline-purple-400"
                     >
                         {audioDevices.length === 0 ? (
                             <option value="">Default System Microphone</option>
