@@ -272,7 +272,6 @@ async def _stream_assistant_turn(
     await websocket.send_json(
         {"type": "transcription", "text": user_text, "role": "user"}
     )
-    memory.add_user(user_text)
 
     await websocket.send_json({"type": "status", "state": "speaking"})
     full_response_text = ""
@@ -300,6 +299,7 @@ async def _stream_assistant_turn(
             {"type": "audio_stream", "data": b64_audio}
         )
 
+    memory.add_user(user_text)
     memory.add_assistant(full_response_text)
     await websocket.send_json(
         {"type": "response_complete", "text": full_response_text}

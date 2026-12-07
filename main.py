@@ -70,7 +70,6 @@ async def _process_and_speak_turn(
     memory: ConversationMemory,
     temp_dir: Optional[str] = None,
 ) -> None:
-    memory.add_user(user_text)
     print("[VoiceDesk] Generating response...")
     reply = await generate_response_async(
         user_text=user_text,
@@ -78,6 +77,7 @@ async def _process_and_speak_turn(
         memory=memory,
     )
     print(f"[VoiceDesk]: {reply}\n")
+    memory.add_user(user_text)
     memory.add_assistant(reply)
 
     reply_path = os.path.join(temp_dir, "temp_cli_reply.mp3") if temp_dir else "temp_cli_reply.mp3"

@@ -58,7 +58,13 @@ def _build_messages(
     if memory is not None:
         messages.extend(memory.get_history())
 
-    messages.append({"role": "user", "content": user_text.strip()})
+    clean_user = user_text.strip()
+    if not (
+        messages
+        and messages[-1].get("role") == "user"
+        and messages[-1].get("content") == clean_user
+    ):
+        messages.append({"role": "user", "content": clean_user})
     return messages
 
 
