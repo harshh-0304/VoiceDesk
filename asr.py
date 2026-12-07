@@ -10,7 +10,7 @@ load_dotenv()
 
 logger = logging.getLogger("VoiceDesk.ASR")
 
-DEFAULT_ASR_MODEL = os.getenv("VOICEDESK_ASR_MODEL", "whisper-large-v3")
+DEFAULT_ASR_MODEL = (os.getenv("VOICEDESK_ASR_MODEL") or "").strip() or "whisper-large-v3"
 
 PHANTOM_TRANSCRIPTS = frozenset(
     {".", "..", "...", "!", "?", "thank you.", "thank you", "you", "bye.", "silence."}

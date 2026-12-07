@@ -39,7 +39,7 @@ def _parse_int_env(name: str, default: int, *, min_value: int) -> int:
     return val if val >= min_value else default
 
 
-DEFAULT_LLM_MODEL = os.getenv("VOICEDESK_MODEL", "llama-3.3-70b-versatile")
+DEFAULT_LLM_MODEL = (os.getenv("VOICEDESK_MODEL") or "").strip() or "llama-3.3-70b-versatile"
 DEFAULT_LLM_TIMEOUT = _parse_float_env("VOICEDESK_LLM_TIMEOUT", 30.0, min_value=0.1)
 DEFAULT_TEMPERATURE = _parse_float_env("VOICEDESK_TEMPERATURE", 0.7, min_value=0.0, max_value=2.0)
 DEFAULT_MAX_TOKENS = _parse_int_env("VOICEDESK_MAX_TOKENS", 512, min_value=1)

@@ -5,7 +5,7 @@ from typing import AsyncGenerator, Optional
 
 logger = logging.getLogger("VoiceDesk.TTSStream")
 
-DEFAULT_VOICE = os.getenv("VOICEDESK_VOICE", "en-US-ChristopherNeural")
+DEFAULT_VOICE = (os.getenv("VOICEDESK_VOICE") or "").strip() or "en-US-ChristopherNeural"
 PUNCTUATION_SPLIT_REGEX = re.compile(r"([.!?]+(?:\s+|\n+))")
 DEFAULT_MIN_FLUSH_CHARS = 15
 
@@ -29,7 +29,7 @@ MIN_FLUSH_CHARS = _parse_min_flush_chars()
 
 def get_tts_config() -> dict:
     return {
-        "voice": os.getenv("VOICEDESK_VOICE", DEFAULT_VOICE),
+        "voice": (os.getenv("VOICEDESK_VOICE") or "").strip() or DEFAULT_VOICE,
         "min_flush_chars": _parse_min_flush_chars(),
     }
 
@@ -89,7 +89,7 @@ async def generate_audio_stream(
     text_iterator: AsyncGenerator[str, None],
     voice: Optional[str] = None,
 ) -> AsyncGenerator[bytes, None]:
-    selected_voice = voice or os.getenv("VOICEDESK_VOICE", DEFAULT_VOICE)
+    selected_voice = (voice or os.getenv("VOICEDESK_VOICE") or "").strip() or DEFAULT_VOICE
     buffer = ""
 
     try:
@@ -118,7 +118,7 @@ async def tts_to_file(
 ) -> bool:
     try:
         import edge_tts
-        selected_voice = voice or os.getenv("VOICEDESK_VOICE", DEFAULT_VOICE)
+        selected_voice = (voice or os.getenv("VOICEDESK_VOICE") or "").strip() or DEFAULT_VOICE
         communicate = edge_tts.Communicate(text, selected_voice)
         await communicate.save(output_file)
         return True

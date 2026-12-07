@@ -230,7 +230,7 @@ async def list_models():
 
 @app.get("/api/voices")
 async def list_voices():
-    active_voice = os.getenv("VOICEDESK_VOICE", DEFAULT_VOICE)
+    active_voice = (os.getenv("VOICEDESK_VOICE") or "").strip() or DEFAULT_VOICE
     return {
         "active_voice": active_voice,
         "voices": [
@@ -421,7 +421,12 @@ async def audio_websocket(websocket: WebSocket):
                 )
 
             elif msg_type == "export_memory":
-                title = (message.get("title") or "VoiceDesk Transcript").strip()
+                raw_title = message.get("title")
+                title = (
+                    raw_title.strip()
+                    if isinstance(raw_title, str) and raw_title.strip()
+                    else "VoiceDesk Transcript"
+                )
                 await websocket.send_json(
                     {
                         "type": "memory_export",
@@ -430,12 +435,13 @@ async def audio_websocket(websocket: WebSocket):
                 )
 
             elif msg_type == "text_query":
-                user_text = (message.get("text") or "").strip()
-                if not user_text:
+                raw_text = message.get("text")
+                if not isinstance(raw_text, str) or not raw_text.strip():
                     await websocket.send_json(
-                        {"type": "error", "message": "Empty text prompt provided."}
+                        {"type": "error", "message": "Empty or invalid text prompt provided."}
                     )
                     continue
+                user_text = raw_text.strip()
 
                 try:
                     await _stream_assistant_turn(websocket, user_text, system_prompt, memory)
